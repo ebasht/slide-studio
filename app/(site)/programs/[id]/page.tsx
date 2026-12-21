@@ -1,0 +1,103 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { Arrow } from "@/components/arrow";
+import { BookButton } from "@/components/booking";
+import { CropPhoto } from "@/components/crop-photo";
+import { Lesson } from "@/components/lesson";
+import { ProgramGrid } from "@/components/program-card";
+import { getProgram, programs } from "@/content/site";
+
+type ProgramPageProps = {
+  params: Promise<{ id: string }>;
+};
+
+export function generateStaticParams() {
+  return programs.map((program) => ({ id: program.id }));
+}
+
+export async function generateMetadata({ params }: ProgramPageProps): Promise<Metadata> {
+  const { id } = await params;
+  const program = getProgram(id);
+  if (!program) notFound();
+  return { title: program.title };
+}
+
+export default async function ProgramPage({ params }: ProgramPageProps) {
+  const { id } = await params;
+  const program = getProgram(id);
+  if (!program) notFound();
+
+  const related = programs.filter((item) => item.id !== program.id);
+
+  return (
+    <>
+      <section className="shell section detail">
+        <Link className="back" href="/programs">
+          ← Все программы
+        </Link>
+        <div className="detail-hero">
+          <div className="detail-copy">
+            <p className="eyebrow">
+              <i className="marker" />{" "}
+              <a className="location-link" href={`#${program.locationId}`}>
+                {program.place} <Arrow />
+              </a>
+            </p>
+            <h1>{program.title}</h1>
+            <p>{program.intro}</p>
+            <BookButton className="button button-accent">
+              Уточнить даты <Arrow />
+            </BookButton>
+          </div>
+          <div className="detail-media">
+            <CropPhoto photo={program.photo} alt={`${program.title} на автополигоне`} lazy={false} />
+          </div>
+        </div>
+        <dl className="facts detail-facts">
+          <div>
+            <dt>Формат</dt>
+            <dd>{program.format}</dd>
+          </div>
+          <div>
+            <dt>Продолжительность</dt>
+            <dd>{program.duration}</dd>
+          </div>
+          <div>
+            <dt>Автомобиль</dt>
+            <dd>
+              {program.id === "winter" ? (
+                program.car
+              ) : (
+                <Link className="fleet-link" href="/cars">
+                  {program.car} <Arrow />
+                </Link>
+              )}
+            </dd>
+          </div>
+        </dl>
+      </section>
+      <section className="shell section exercises">
+        <h2>Что отрабатываем</h2>
+        <ol>
+          {program.exercises.map(([name, copy]) => (
+            <li key={name}>
+              <h3>{name}</h3>
+              <p>{copy}</p>
+            </li>
+          ))}
+        </ol>
+      </section>
+      <Lesson />
+      <section className="shell section related">
+        <div className="section-head">
+          <h2>Другая программа</h2>
+          <Link className="text-link" href="/programs">
+            Весь список <Arrow />
+          </Link>
+        </div>
+        <ProgramGrid items={related} />
+      </section>
+    </>
+  );
+}
