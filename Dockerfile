@@ -1,5 +1,3 @@
-# syntax=docker/dockerfile:1
-
 ARG NODE_VERSION=22-bookworm-slim
 
 FROM node:${NODE_VERSION} AS dependencies
@@ -8,8 +6,7 @@ WORKDIR /app
 
 COPY package.json package-lock.json ./
 
-RUN --mount=type=cache,target=/root/.npm \
-  npm ci --no-audit --no-fund
+RUN npm ci --no-audit --no-fund
 
 FROM node:${NODE_VERSION} AS builder
 
