@@ -1,5 +1,4 @@
 import { Pool } from "pg";
-import { photoArchive } from "@/content/photo-archive";
 import { DEFAULT_WINTER_DESCRIPTION } from "@/lib/winter-defaults";
 
 const globalForDb = globalThis as typeof globalThis & {
@@ -21,14 +20,6 @@ function getPool() {
 async function initDb() {
   const db = getPool();
   await db.query(`
-    CREATE TABLE IF NOT EXISTS photo_albums (
-      id SERIAL PRIMARY KEY,
-      date DATE NOT NULL,
-      album TEXT NOT NULL,
-      group_name TEXT
-    )
-  `);
-  await db.query(`
     CREATE TABLE IF NOT EXISTS winter_dates (
       id SERIAL PRIMARY KEY,
       date DATE NOT NULL UNIQUE,
@@ -38,16 +29,6 @@ async function initDb() {
   await db.query(
     `ALTER TABLE winter_dates ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT '${DEFAULT_WINTER_DESCRIPTION}'`,
   );
-
-  const albums = await db.query("SELECT 1 FROM photo_albums LIMIT 1");
-  if (albums.rowCount === 0) {
-    for (const item of photoArchive) {
-      await db.query(
-        "INSERT INTO photo_albums (date, album, group_name) VALUES ($1, $2, $3)",
-        [item.date, item.album, item.group ?? null],
-      );
-    }
-  }
 
   const dates = await db.query("SELECT 1 FROM winter_dates LIMIT 1");
   if (dates.rowCount === 0) {

@@ -121,9 +121,6 @@ export default function HomePage() {
       <section className="shell section gallery" id="gallery" aria-labelledby="gallery-title">
         <div className="section-head">
           <h2 id="gallery-title">Фото с занятий</h2>
-          <Link className="text-link" href="/archive">
-            Прошедшие занятия <Arrow />
-          </Link>
         </div>
         <div className="gallery-grid">
           {gallery.map((photo) => (

@@ -116,7 +116,7 @@ export const reviews = [
 
 export const gallery = [
   { src: "/gallery/porsche-corner.webp", alt: "Жёлтый Porsche Cayman в повороте на полигоне" },
-  { src: "/gallery/bmw-snow.webp", alt: "Чёрное купе BMW проходит заснеженный поворот" },
+  { src: "/gallery/mitsubishi-snow.webp", alt: "Mitsubishi Lancer Evolution на заснеженной дороге, в салоне инструктор и ученик" },
   { src: "/gallery/bmw-cones.webp", alt: "BMW на упражнении с конусами" },
   { src: "/gallery/lamborghini-cones.webp", alt: "Жёлтый Lamborghini на тренировочной площадке" },
   { src: "/gallery/white-sedan.webp", alt: "Белый седан проходит упражнение на площадке" },

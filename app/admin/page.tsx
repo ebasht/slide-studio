@@ -1,9 +1,8 @@
 import { Suspense } from "react";
 import { logoutAction } from "@/app/admin/actions";
-import { AlbumRow, CreateAlbumForm } from "@/app/admin/album-forms";
 import { CreateWinterDateForm, WinterDateRow } from "@/app/admin/schedule-forms";
 import { requireAdmin } from "@/lib/auth";
-import { listPhotoAlbums, listWinterDates } from "@/lib/content";
+import { listWinterDates } from "@/lib/content";
 
 export default function AdminPage() {
   return (
@@ -15,7 +14,7 @@ export default function AdminPage() {
 
 async function AdminDashboard() {
   await requireAdmin();
-  const [albums, dates] = await Promise.all([listPhotoAlbums(), listWinterDates()]);
+  const dates = await listWinterDates();
 
   return (
     <main className="admin-shell">
@@ -34,16 +33,6 @@ async function AdminDashboard() {
         <ul className="admin-list">
           {dates.map((item) => (
             <WinterDateRow item={item} key={item.id} />
-          ))}
-        </ul>
-      </section>
-
-      <section className="admin-card">
-        <h2>Альбомы прошедших занятий</h2>
-        <CreateAlbumForm />
-        <ul className="admin-list">
-          {albums.map((album) => (
-            <AlbumRow album={album} key={album.id} />
           ))}
         </ul>
       </section>
