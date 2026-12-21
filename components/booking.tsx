@@ -73,28 +73,28 @@ export function BookingProvider({ children }: { children: ReactNode }) {
           <p>Оставьте контакты. Школа подтвердит дату и условия занятия.</p>
           <div className="booking-fields">
             <label>
-              Электронная почта <span>(необязательно)</span>
-              <input type="email" name="email" autoComplete="email" placeholder="name@example.com" maxLength={120} />
+              Электронная почта
+              <input type="email" name="email" autoComplete="email" placeholder="name@example.com" maxLength={120} required />
             </label>
             <label>
-              Имя{" "}
+              Имя
               <input name="name" autoComplete="name" placeholder="Фамилия, имя, отчество" maxLength={100} required />
             </label>
             <label>
-              Телефон{" "}
+              Телефон
               <input type="tel" name="phone" autoComplete="tel" placeholder="+7 (000) 000-00-00" maxLength={34} required />
             </label>
             <label>
-              Ваш авто <span>(необязательно)</span>
-              <input name="car" placeholder="Марка и модель" maxLength={100} />
+              Ваш авто
+              <input name="car" placeholder="Марка и модель" maxLength={100} required />
             </label>
             <label>
-              Номер авто <span>(необязательно)</span>
-              <input name="plate" placeholder="А111АА777" autoCapitalize="characters" maxLength={20} />
+              Номер авто
+              <input name="plate" placeholder="А111АА777" autoCapitalize="characters" maxLength={20} required />
             </label>
             <label className="field-wide">
-              Желаемая дата занятия, комментарии <span>(необязательно)</span>
-              <textarea name="comment" placeholder="В свободной форме" rows={2} maxLength={500} />
+              Желаемая дата занятия, комментарии
+              <textarea name="comment" placeholder="В свободной форме" rows={2} maxLength={500} required />
             </label>
           </div>
           <div className="booking-consent-group">
