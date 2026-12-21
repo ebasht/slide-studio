@@ -1,0 +1,115 @@
+.admin {
+  min-height: 100dvh;
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.admin-shell {
+  width: min(1100px, calc(100% - 32px));
+  margin: 0 auto;
+  padding: 32px 0 64px;
+  display: grid;
+  gap: 24px;
+}
+
+.admin h1 {
+  font-size: clamp(32px, 5vw, 48px);
+}
+
+.admin h2 {
+  font-size: 28px;
+  margin-bottom: 16px;
+}
+
+.admin-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.admin-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 20px;
+}
+
+.admin-form {
+  display: grid;
+  gap: 12px;
+}
+
+.admin-form label {
+  display: grid;
+  gap: 5px;
+  font-weight: 700;
+  font-size: 14px;
+}
+
+.admin-form input {
+  min-height: 44px;
+  border: 1px solid #b2b9c3;
+  border-radius: 9px;
+  background: var(--paper);
+  padding: 8px 12px;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 400;
+}
+
+.admin-inline {
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  align-items: end;
+}
+
+.admin-inline label:has(input[name="description"]) {
+  grid-column: span 2;
+  min-width: min(100%, 280px);
+}
+
+.admin-inline .button {
+  width: fit-content;
+  min-width: 140px;
+}
+
+.admin-list {
+  list-style: none;
+  margin: 18px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+
+.admin-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 10px;
+  align-items: end;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.admin-error {
+  color: var(--action);
+  font-size: 14px;
+  grid-column: 1 / -1;
+}
+
+.admin-danger {
+  background: #fff;
+  border: 1px solid #d4d8dd;
+  color: var(--action);
+}
+
+.admin .button-outline {
+  background: #fff;
+  border: 1px solid var(--line);
+  color: var(--ink);
+}
+
+@media (max-width: 720px) {
+  .admin-row {
+    grid-template-columns: 1fr;
+  }
+}

@@ -1,10 +1,8 @@
 export type ProgramId = "winter" | "safety";
 
-export type CropPhoto = {
+export type ProgramPhoto = {
   src: string;
-  fullWidth: number;
-  x: number;
-  y: number;
+  alt: string;
   width: number;
   height: number;
 };
@@ -19,7 +17,7 @@ export type Program = {
   short: string;
   intro: string;
   car: string;
-  photo: CropPhoto;
+  photo: ProgramPhoto;
   exercises: [string, string][];
 };
 
@@ -36,12 +34,10 @@ export const programs: Program[] = [
       "Занятие на закрытом полигоне для тех, кто хочет лучше чувствовать сцепление и точнее управлять машиной зимой.",
     car: "На своём автомобиле",
     photo: {
-      src: "/programs/winter.png",
-      fullWidth: 1440,
-      x: 743,
-      y: 160,
-      width: 617,
-      height: 412,
+      src: "/programs/winter.jpg",
+      alt: "Белый BMW проходит зимнее упражнение с конусом на снегу",
+      width: 1024,
+      height: 697,
     },
     exercises: [
       ["Слалом", "Проезжаем между конусами и работаем над плавностью руления и направлением взгляда."],
@@ -61,12 +57,10 @@ export const programs: Program[] = [
       "Практическое занятие для водителей, которые хотят увереннее действовать в нештатных ситуациях. Сложность упражнений инструктор подбирает под ваш опыт.",
     car: "Доступен автомобиль школы",
     photo: {
-      src: "/programs/safety.png",
-      fullWidth: 1182,
-      x: 611,
-      y: 131,
-      width: 505,
-      height: 310,
+      src: "/programs/safety.webp",
+      alt: "Чёрный Mitsubishi Lancer Evolution проходит упражнение с конусом на снегу",
+      width: 1024,
+      height: 693,
     },
     exercises: [
       ["Экстренное торможение", "Знакомимся с работой ABS и смотрим, как скорость и покрытие влияют на тормозной путь."],
@@ -119,8 +113,6 @@ export const reviews = [
     url: "https://www.drive2.ru/l/664012390395821962/",
   },
 ];
-
-export const winterDates = ["20 декабря", "27 декабря"];
 
 export const gallery = [
   { src: "/gallery/porsche-corner.webp", alt: "Жёлтый Porsche Cayman в повороте на полигоне" },

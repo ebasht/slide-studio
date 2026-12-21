@@ -2,6 +2,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { BookButton } from "@/components/booking";
 import { Arrow } from "@/components/arrow";
+import { CookieSettingsButton } from "@/components/cookie-settings-button";
 
 export function SiteFooter() {
   return (
@@ -15,6 +16,7 @@ export function SiteFooter() {
           <a className="contact-link" href="mailto:slide.studio8@gmail.com">
             slide.studio8@gmail.com
           </a>
+          <CookieSettingsButton />
         </div>
         <div>
           <h2>Площадки</h2>

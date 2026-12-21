@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Arrow } from "@/components/arrow";
 import { BookButton } from "@/components/booking";
-import { CropPhoto } from "@/components/crop-photo";
+import { ProgramPhoto } from "@/components/program-photo";
 import { Lesson } from "@/components/lesson";
 import { ProgramGrid } from "@/components/program-card";
 import { getProgram, programs } from "@/content/site";
@@ -51,7 +51,12 @@ export default async function ProgramPage({ params }: ProgramPageProps) {
             </BookButton>
           </div>
           <div className="detail-media">
-            <CropPhoto photo={program.photo} alt={`${program.title} на автополигоне`} lazy={false} />
+            <ProgramPhoto
+              photo={program.photo}
+              lazy={false}
+              fill
+              sizes="(max-width: 720px) 100vw, 50vw"
+            />
           </div>
         </div>
         <dl className="facts detail-facts">

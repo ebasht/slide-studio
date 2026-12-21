@@ -1,10 +1,11 @@
+import { Suspense } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { Arrow } from "@/components/arrow";
 import { HeroCarousel } from "@/components/hero-carousel";
 import { Lesson } from "@/components/lesson";
 import { ProgramGrid } from "@/components/program-card";
-import { ScheduleGroups } from "@/components/schedule-groups";
+import { ScheduleFromDb } from "@/components/schedule-from-db";
 import { faq, gallery, reviews, team } from "@/content/site";
 
 export default function HomePage() {
@@ -74,7 +75,9 @@ export default function HomePage() {
             Расписание <Arrow />
           </Link>
         </div>
-        <ScheduleGroups compact />
+        <Suspense fallback={<p>Загружаем расписание…</p>}>
+          <ScheduleFromDb compact />
+        </Suspense>
       </section>
       <Lesson />
       <section className="shell section" id="team">

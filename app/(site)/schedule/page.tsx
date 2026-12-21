@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import Link from "next/link";
-import { ScheduleGroups } from "@/components/schedule-groups";
+import { ScheduleFromDb } from "@/components/schedule-from-db";
 
 export const metadata: Metadata = {
   title: "Расписание занятий",
@@ -20,7 +21,9 @@ export default function SchedulePage() {
         </h1>
         <p>Групповые тренировки на Дмитровском полигоне и индивидуальные занятия в Дзержинском.</p>
       </div>
-      <ScheduleGroups />
+      <Suspense fallback={<p>Загружаем расписание…</p>}>
+        <ScheduleFromDb />
+      </Suspense>
     </section>
   );
 }

@@ -1,12 +1,17 @@
 import Link from "next/link";
-import { CropPhoto } from "@/components/crop-photo";
+import { ProgramPhoto } from "@/components/program-photo";
 import { programs, type Program } from "@/content/site";
 
 export function ProgramCard({ program, lazy = true }: { program: Program; lazy?: boolean }) {
   return (
     <article className="program-card">
       <div className="card-image">
-        <CropPhoto photo={program.photo} alt={`${program.title} на автополигоне`} lazy={lazy} />
+        <ProgramPhoto
+          photo={program.photo}
+          lazy={lazy}
+          fill
+          sizes="(max-width: 720px) 100vw, 50vw"
+        />
       </div>
       <div className="card-copy">
         <p className="eyebrow">

@@ -1,8 +1,14 @@
 import Link from "next/link";
 import { BookButton } from "@/components/booking";
-import { winterDates } from "@/content/site";
+import type { WinterDate } from "@/lib/content";
 
-export function ScheduleGroups({ compact = false }: { compact?: boolean }) {
+export function ScheduleGroups({
+  compact = false,
+  dates,
+}: {
+  compact?: boolean;
+  dates: WinterDate[];
+}) {
   return (
     <>
       <div className="schedule-grid">
@@ -12,15 +18,15 @@ export function ScheduleGroups({ compact = false }: { compact?: boolean }) {
             <p>Зимняя программа · групповые занятия</p>
           </header>
           <ul className="schedule-list">
-            {winterDates.map((date) => (
-              <li key={date}>
+            {dates.map((item) => (
+              <li key={item.id}>
                 <div>
-                  <p className="schedule-time">{date}</p>
+                  <p className="schedule-time">{item.label}</p>
                   <p className="schedule-session">
-                    <Link href="/programs/winter">Слалом, дуги, горная дорога</Link>
+                    <Link href="/programs/winter">{item.description}</Link>
                   </p>
                 </div>
-                <BookButton className="button button-accent" date={date} ariaLabel={`Записаться на ${date}`}>
+                <BookButton className="button button-accent" date={item.label} ariaLabel={`Записаться на ${item.label}`}>
                   Записаться
                 </BookButton>
               </li>

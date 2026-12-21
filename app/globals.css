@@ -105,10 +105,8 @@ p { line-height: 1.52; }
 .program-card:focus-within { outline: 2px solid var(--action); outline-offset: 4px; }
 .card-image { position: absolute; inset: 0; z-index: -1; overflow: hidden; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; container-type: size; }
 .card-image::after { content: ""; position: absolute; inset: 0; background: linear-gradient(0deg, #090d12 4%, #090d12d9 25%, #090d1266 63%, #090d121c 100%); }
-.crop { position: relative; width: 100%; overflow: hidden; background: #dce1e7; }
-.crop img { position: absolute; max-width: none; height: auto; }
-.card-image .crop { width: max(100%, calc(100cqh * var(--crop-ratio))); transition: scale .45s ease; }
-.program-card:hover .crop { scale: 1.05; }
+.card-image img { object-fit: cover; transition: scale .45s ease; }
+.program-card:hover .card-image img { scale: 1.05; }
 .card-copy { width: 100%; padding: clamp(20px, 2.2vw, 32px); }
 .card-copy .eyebrow { color: #ffad95; }
 .detail-copy .eyebrow { color: var(--action); }
@@ -199,8 +197,8 @@ details p { padding-bottom: 18px; color: var(--muted); }
 .detail-copy h1 { font-size: clamp(32px, 4.65vw, 70px); overflow-wrap: anywhere; margin: 16px 0 17px; }
 .detail-copy p:not(.eyebrow) { color: var(--muted); max-width: 470px; }
 .detail-copy .button { margin-top: 24px; }
-.detail-media { display: grid; align-items: center; overflow: hidden; background: var(--ink); }
-.detail-media .crop { width: 100%; }
+.detail-media { position: relative; overflow: hidden; background: var(--ink); min-height: 100%; }
+.detail-media img { object-fit: cover; }
 .detail-facts dd { grid-row: 2; }
 .exercises h2 { margin-bottom: 24px; }
 .exercises li { display: grid; grid-template-columns: .9fr 1fr; gap: 18px; border-color: var(--line); }
@@ -225,6 +223,33 @@ details p { padding-bottom: 18px; color: var(--muted); }
 .footer .muted { color: #cdd2db; }
 .contact-link { display: inline-block; color: var(--accent); font-size: 14px; margin-top: 11px; }
 .contact-link:hover { text-decoration: underline; }
+.footer-cookie { display: block; margin-top: 10px; padding: 0; border: 0; background: none; color: #cdd2db; font-size: 14px; text-align: left; }
+.footer-cookie:hover { color: white; text-decoration: underline; }
+
+body:has(.cookie-banner) { padding-bottom: min(52vh, 360px); }
+.cookie-banner { position: fixed; z-index: 20; right: 0; bottom: 0; left: 0; background: #111; color: white; box-shadow: 0 -16px 40px #0006; }
+.cookie-banner-inner { display: grid; gap: 22px; padding-block: 28px 26px; }
+.cookie-banner h2 { font-size: clamp(22px, 2.4vw, 28px); letter-spacing: -.03em; }
+.cookie-banner-copy p { margin-top: 10px; max-width: 760px; color: #ececec; font-size: 16px; }
+.cookie-banner-copy a { color: var(--accent); font-weight: 700; }
+.cookie-banner-copy a:hover { text-decoration: underline; }
+.cookie-banner-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
+.cookie-accept, .cookie-necessary { min-height: 48px; padding: 0 22px; border-radius: 0; font-size: 16px; font-weight: 750; }
+.cookie-accept { border: 0; background: var(--accent); color: #111; }
+.cookie-accept:hover { background: #ff7348; }
+.cookie-necessary { border: 1px solid #ffffffcc; background: transparent; color: white; }
+.cookie-necessary:hover { background: #ffffff14; }
+.cookie-settings-link { margin-left: auto; padding: 8px 0; border: 0; background: none; color: white; font-size: 16px; font-weight: 750; }
+.cookie-settings-link:hover { color: var(--accent); }
+.cookie-settings { display: grid; gap: 14px; }
+.cookie-option { display: flex; align-items: flex-start; gap: 12px; max-width: 640px; cursor: pointer; }
+.cookie-option input { flex: 0 0 18px; width: 18px; height: 18px; margin-top: 3px; accent-color: var(--accent); }
+.cookie-option span { display: grid; gap: 3px; color: #d7dbe0; font-size: 14px; }
+.cookie-option strong { color: white; font-size: 16px; }
+.cookies-page .catalogue-heading { margin-bottom: 28px; }
+.cookies-copy { display: grid; gap: 10px; max-width: 720px; }
+.cookies-copy h2 { margin-top: 16px; font-size: clamp(24px, 3vw, 34px); }
+.cookies-copy p { color: var(--muted); }
 
 dialog { color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 24px 80px #080d1355; width: min(600px, 100% - 32px); max-width: none; max-height: calc(100dvh - 24px); padding: 0; }
 dialog::backdrop { background: #070a10c4; }
@@ -292,9 +317,14 @@ dialog p { color: var(--muted); }
   .catalogue-heading { margin: 26px 0; }
   .booking-strip { align-items: flex-start; flex-direction: column; }
   .detail-hero { gap: 0; }
+  .detail-media { aspect-ratio: 3 / 2; min-height: 0; }
   .detail-copy { padding: 23px 18px; }
   .detail-facts dd { grid-row: auto; }
   .exercises li { grid-template-columns: 1fr; gap: 7px; padding-left: 40px; }
+  .cookie-banner-inner { padding-block: 22px 20px; }
+  .cookie-banner-actions { align-items: stretch; }
+  .cookie-accept, .cookie-necessary { width: 100%; }
+  .cookie-settings-link { margin-left: 0; width: 100%; text-align: left; }
 }
 
 @media (max-width: 420px) {
