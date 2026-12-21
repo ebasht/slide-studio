@@ -24,15 +24,7 @@ export function HeroCarousel() {
       <div className="shell hero-inner">
         <div>
           <div className="hero-copy">
-            <p className="eyebrow">
-              <i className="marker" /> {slide.label}
-            </p>
-            <h1>
-              {slide.title[0]}
-              <br />
-              {slide.title[1]}
-              <span>.</span>
-            </h1>
+            <h1>{slide.title}</h1>
             <p className="hero-intro">{slide.intro}</p>
           </div>
           <div className="hero-actions">
@@ -61,7 +53,7 @@ export function HeroCarousel() {
         </div>
         <p className="hero-caption">Дмитровский автополигон</p>
         <p className="visually-hidden hero-status" role="status">
-          {announce ? `Слайд ${slideIndex + 1} из ${heroSlides.length}. ${slide.title.join(" ")}.` : ""}
+          {announce ? `Слайд ${slideIndex + 1} из ${heroSlides.length}. ${slide.title}` : ""}
         </p>
       </div>
     </section>

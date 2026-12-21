@@ -49,7 +49,7 @@
 
 .admin-form input {
   min-height: 44px;
-  border: 1px solid #b2b9c3;
+  border: 1px solid #dbdbdb;
   border-radius: 9px;
   background: var(--paper);
   padding: 8px 12px;
@@ -98,7 +98,7 @@
 
 .admin-danger {
   background: #fff;
-  border: 1px solid #d4d8dd;
+  border: 1px solid var(--line);
   color: var(--action);
 }
 

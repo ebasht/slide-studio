@@ -10,7 +10,7 @@ export function SiteFooter() {
       <div className="shell footer-inner">
         <div>
           <Link className="site-logo" href="/" aria-label="Slide Studio — главная">
-            <Image src="/brand.png" width={374} height={160} alt="" />
+            <Image src="/brand.png" width={422} height={112} alt="" />
           </Link>
           <p>Школа контраварийного вождения</p>
           <a className="contact-link" href="mailto:slide.studio8@gmail.com">
