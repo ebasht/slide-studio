@@ -1,15 +1,25 @@
-import type { Metadata } from "next";
 import Link from "next/link";
 import { Arrow } from "@/components/arrow";
+import { JsonLd } from "@/components/json-ld";
 import { ProgramGrid } from "@/components/program-card";
+import { breadcrumbGraph } from "@/lib/json-ld";
+import { pageMetadata } from "@/lib/seo";
 
-export const metadata: Metadata = {
+export const metadata = pageMetadata({
   title: "Программы вождения",
-};
+  description: "Выберите навык, который хотите отработать. Занятия проходят с инструктором на закрытых площадках.",
+  path: "/programs",
+});
 
 export default function ProgramsPage() {
   return (
     <section className="shell section catalogue">
+      <JsonLd
+        data={breadcrumbGraph([
+          { name: "Главная", path: "/" },
+          { name: "Программы", path: "/programs" },
+        ])}
+      />
       <Link className="back" href="/">
         ← Главная
       </Link>

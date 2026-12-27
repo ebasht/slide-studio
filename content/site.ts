@@ -142,24 +142,14 @@ export const locations = [
   },
 ] as const;
 
-export const heroSlides = [
-  {
-    title: "Школа повышения водительского мастерства Slide Studio",
-    intro:
-      "Разберитесь, как ведёт себя ваша машина в повороте и на скользкой дороге. Отработайте действия в нештатных ситуациях с инструктором на закрытой площадке.",
-    image: "/hero/slide-1.jpg",
-    alt: "Mitsubishi Lancer Evolution на заснеженной дороге, в салоне инструктор и ученик",
-    action: { label: "Выбрать программу", href: "#programs", icon: "↓" },
-  },
-  {
-    title: "Школа повышения водительского мастерства Slide Studio",
-    intro:
-      "На зимних занятиях разбираем, как меняется поведение машины на скользком покрытии. Отрабатываем слалом, дуги и связки поворотов на спецдорогах Дмитровского автополигона.",
-    image: "/hero/slide-2.jpg",
-    alt: "Чёрный Porsche Cayman в заносе поднимает снежную пыль на полигоне",
-    action: { label: "Зимняя программа", href: "/programs/winter", icon: "↗" },
-  },
-] as const;
+export const heroSlide = {
+  title: "Школа повышения водительского мастерства Slide Studio",
+  intro:
+    "Разберитесь, как ведёт себя ваша машина в повороте и на скользкой дороге. Отработайте действия в нештатных ситуациях с инструктором на закрытой площадке.",
+  image: "/hero/winter-convoy.jpg",
+  alt: "Три автомобиля едут по заснеженной лесной дороге",
+  action: { label: "Выбрать программу", href: "#programs", icon: "↓" },
+} as const;
 
 export function getProgram(id: string) {
   return programs.find((program) => program.id === id);

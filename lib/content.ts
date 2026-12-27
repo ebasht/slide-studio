@@ -1,6 +1,7 @@
 import { io } from "next/cache";
 import { ensureDb } from "@/lib/db";
 import { DEFAULT_WINTER_DESCRIPTION } from "@/lib/winter-defaults";
+import { formatDayMonth, type PublicSessionMonth } from "@/lib/schedule-format";
 
 export type WinterDate = {
   id: number;
@@ -9,15 +10,18 @@ export type WinterDate = {
   description: string;
 };
 
-const dayMonth = new Intl.DateTimeFormat("ru-RU", {
-  day: "numeric",
-  month: "long",
-  timeZone: "UTC",
-});
-
-export function formatDayMonth(date: string) {
-  return dayMonth.format(new Date(`${date}T00:00:00Z`));
-}
+export type { PublicSessionMonth };
+export {
+  VENUE_LABEL,
+  formatDayMonth,
+  formatDayNumber,
+  formatMonthHeading,
+  formatTimeRange,
+  formatWeekday,
+  groupPublicSessionsByMonth,
+  polygonDescription,
+  venueLabel,
+} from "@/lib/schedule-format";
 
 export async function listWinterDates(): Promise<WinterDate[]> {
   await io();

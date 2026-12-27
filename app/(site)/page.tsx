@@ -1,17 +1,51 @@
+import type { Metadata } from "next";
 import { Suspense } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { Arrow } from "@/components/arrow";
-import { HeroCarousel } from "@/components/hero-carousel";
+import { Hero } from "@/components/hero";
+import { JsonLd } from "@/components/json-ld";
 import { Lesson } from "@/components/lesson";
 import { ProgramGrid } from "@/components/program-card";
 import { ScheduleFromDb } from "@/components/schedule-from-db";
+import { ScheduleVenueTabs } from "@/components/schedule-venue-tabs";
+import { resolveScheduleVenue } from "@/lib/booking/week";
 import { faq, gallery, reviews, team } from "@/content/site";
+import { faqGraph } from "@/lib/json-ld";
+import { DEFAULT_DESCRIPTION, pageMetadata } from "@/lib/seo";
 
-export default function HomePage() {
+export const metadata: Metadata = pageMetadata({
+  description: DEFAULT_DESCRIPTION,
+  path: "/",
+});
+
+async function HomeSchedule({
+  searchParams,
+}: {
+  searchParams: Promise<{ venue?: string }>;
+}) {
+  const params = await searchParams;
+  const venue = resolveScheduleVenue(params.venue);
   return (
     <>
-      <HeroCarousel />
+      <ScheduleVenueTabs path="/" venue={venue} />
+      <ScheduleFromDb compact venue={venue} />
+    </>
+  );
+}
+
+export default function HomePage({
+  searchParams,
+}: {
+  searchParams: Promise<{ venue?: string }>;
+}) {
+  return (
+    <>
+      <JsonLd data={faqGraph()} />
+      <section className="hero-heading">
+        <h1 className="visually-hidden">Школа повышения водительского мастерства Slide Studio</h1>
+        <Hero />
+      </section>
       <div className="shell facts">
         <div>
           <strong>Две площадки</strong>
@@ -76,7 +110,7 @@ export default function HomePage() {
           </Link>
         </div>
         <Suspense fallback={<p>Загружаем расписание…</p>}>
-          <ScheduleFromDb compact />
+          <HomeSchedule searchParams={searchParams} />
         </Suspense>
       </section>
       <Lesson />
@@ -88,7 +122,7 @@ export default function HomePage() {
           {team.map((person) => (
             <article key={person.name}>
               <div className="portrait">
-                <Image src={person.photo} alt="" fill sizes="(max-width: 720px) 50vw, 25vw" />
+                <Image src={person.photo} alt={person.name} fill sizes="(max-width: 720px) 50vw, 25vw" />
               </div>
               <h3>{person.name}</h3>
               <p>{person.role}</p>
@@ -130,7 +164,7 @@ export default function HomePage() {
           ))}
         </div>
       </section>
-      <section className="shell section questions">
+      <section className="shell section questions" id="faq">
         <h2>Частые вопросы</h2>
         <div>
           {faq.map(([question, answer]) => (

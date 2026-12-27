@@ -1,8 +1,14 @@
 import { Suspense } from "react";
+import Link from "next/link";
 import { logoutAction } from "@/app/admin/actions";
-import { CreateWinterDateForm, WinterDateRow } from "@/app/admin/schedule-forms";
 import { requireAdmin } from "@/lib/auth";
-import { listWinterDates } from "@/lib/content";
+
+const SECTIONS = [
+  { href: "/admin/schedule", title: "Расписание", text: "Недельный список занятий, создание и отмена." },
+  { href: "/admin/bookings", title: "Заявки", text: "Фильтр, подтверждение, перенос и ручная запись." },
+  { href: "/admin/students", title: "Ученики", text: "Поиск, карточки и ручное добавление." },
+  { href: "/admin/fleet", title: "Автопарк", text: "Машины, аренда и текущие брони." },
+] as const;
 
 export default function AdminPage() {
   return (
@@ -14,7 +20,6 @@ export default function AdminPage() {
 
 async function AdminDashboard() {
   await requireAdmin();
-  const dates = await listWinterDates();
 
   return (
     <main className="admin-shell">
@@ -27,14 +32,13 @@ async function AdminDashboard() {
         </form>
       </header>
 
-      <section className="admin-card">
-        <h2>Расписание зимней программы</h2>
-        <CreateWinterDateForm />
-        <ul className="admin-list">
-          {dates.map((item) => (
-            <WinterDateRow item={item} key={item.id} />
-          ))}
-        </ul>
+      <section className="admin-hub">
+        {SECTIONS.map((section) => (
+          <Link className="admin-card admin-hub-link" href={section.href} key={section.href}>
+            <h2>{section.title}</h2>
+            <p>{section.text}</p>
+          </Link>
+        ))}
       </section>
     </main>
   );

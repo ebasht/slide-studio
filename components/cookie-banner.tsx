@@ -1,32 +1,51 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useState, useSyncExternalStore } from "react";
 import {
   COOKIE_SETTINGS_EVENT,
   readCookieConsent,
   writeCookieConsent,
 } from "@/lib/cookie-consent";
 
+function subscribeCookieConsent(onStoreChange: () => void) {
+  window.addEventListener("ss-cookie-consent-changed", onStoreChange);
+  window.addEventListener("storage", onStoreChange);
+  return () => {
+    window.removeEventListener("ss-cookie-consent-changed", onStoreChange);
+    window.removeEventListener("storage", onStoreChange);
+  };
+}
+
+function getCookieConsentSnapshot() {
+  const saved = readCookieConsent();
+  return saved ? JSON.stringify(saved) : "";
+}
+
+function getCookieConsentServerSnapshot() {
+  return null;
+}
+
 export function CookieBanner() {
   const titleId = useId();
   const analyticsId = useId();
-  const [ready, setReady] = useState(false);
-  const [open, setOpen] = useState(false);
+  const consentJson = useSyncExternalStore(
+    subscribeCookieConsent,
+    getCookieConsentSnapshot,
+    getCookieConsentServerSnapshot,
+  );
+  const ready = consentJson !== null;
+  const saved = consentJson ? (JSON.parse(consentJson) as { analytics: boolean }) : null;
   const [settings, setSettings] = useState(false);
+  const [settingsForced, setSettingsForced] = useState(false);
   const [analytics, setAnalytics] = useState(false);
 
   useEffect(() => {
-    const saved = readCookieConsent();
-    setOpen(!saved);
-    setAnalytics(saved?.analytics ?? false);
-    setReady(true);
-
     function onOpenSettings() {
       const current = readCookieConsent();
       setAnalytics(current?.analytics ?? false);
       setSettings(true);
-      setOpen(true);
+      setSettingsForced(true);
     }
 
     window.addEventListener(COOKIE_SETTINGS_EVENT, onOpenSettings);
@@ -37,10 +56,10 @@ export function CookieBanner() {
     writeCookieConsent(nextAnalytics);
     setAnalytics(nextAnalytics);
     setSettings(false);
-    setOpen(false);
+    setSettingsForced(false);
   }
 
-  if (!ready || !open) return null;
+  if (!ready || (saved && !settingsForced)) return null;
 
   return (
     <div className="cookie-banner" role="dialog" aria-modal="false" aria-labelledby={titleId}>

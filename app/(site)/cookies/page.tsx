@@ -1,13 +1,25 @@
-import type { Metadata } from "next";
 import Link from "next/link";
+import { JsonLd } from "@/components/json-ld";
+import { breadcrumbGraph } from "@/lib/json-ld";
+import { pageMetadata } from "@/lib/seo";
 
-export const metadata: Metadata = {
+export const metadata = pageMetadata({
   title: "Использование cookie",
-};
+  description:
+    "Сайт использует cookie и похожие технологии, чтобы страницы открывались корректно и чтобы можно было понять, как посетители пользуются сайтом.",
+  path: "/cookies",
+  index: false,
+});
 
 export default function CookiesPage() {
   return (
     <section className="shell section cookies-page">
+      <JsonLd
+        data={breadcrumbGraph([
+          { name: "Главная", path: "/" },
+          { name: "Cookie", path: "/cookies" },
+        ])}
+      />
       <Link className="back" href="/">
         ← Главная
       </Link>

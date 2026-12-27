@@ -12,6 +12,10 @@
   gap: 24px;
 }
 
+.admin-shell-wide {
+  width: min(1280px, calc(100% - 32px));
+}
+
 .admin h1 {
   font-size: clamp(32px, 5vw, 48px);
 }
@@ -21,14 +25,25 @@
   margin-bottom: 16px;
 }
 
-.admin-head {
+.admin-head,
+.admin-section-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
 }
 
+.admin-section-head h2,
+.admin-section-head h3 {
+  margin-bottom: 0;
+}
+
+.admin-create-booking {
+  margin: 0;
+}
+
 .admin-card {
+  min-width: 0;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius);
@@ -47,7 +62,12 @@
   font-size: 14px;
 }
 
-.admin-form input {
+.admin-form input,
+.admin-form select,
+.admin-form textarea {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
   min-height: 44px;
   border: 1px solid #dbdbdb;
   border-radius: 9px;
@@ -58,9 +78,55 @@
   font-weight: 400;
 }
 
+.admin-nav {
+  width: min(1100px, calc(100% - 32px));
+  margin: 0 auto;
+  padding: 20px 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.admin-nav a:hover {
+  color: var(--action);
+}
+
+.admin-hub {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 16px;
+}
+
+.admin-hub-link h2 {
+  margin-bottom: 8px;
+}
+
+.admin-hub-link p {
+  color: var(--muted);
+}
+
+.admin-week-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.admin .schedule-venue-tabs {
+  margin-bottom: 16px;
+}
+
 .admin-inline {
   grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
   align-items: end;
+}
+
+.admin-inline > *,
+.admin-booking-form > * {
+  min-width: 0;
 }
 
 .admin-inline label:has(input[name="description"]) {
@@ -90,6 +156,256 @@
   border-top: 1px solid var(--line);
 }
 
+.admin-session-row {
+  grid-template-columns: 1fr;
+  align-items: start;
+}
+
+.admin-session-meta {
+  display: grid;
+  gap: 4px;
+}
+
+.admin-session-locked {
+  color: var(--muted);
+}
+
+.admin-session-participants {
+  display: grid;
+  gap: 10px;
+}
+
+.admin-session-participants h3 {
+  font-size: 18px;
+  letter-spacing: 0;
+  line-height: 1.2;
+}
+
+.admin-booking-list {
+  margin-top: 0;
+}
+
+.admin-table-wrap {
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.admin-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.admin-col-id { width: 68px; }
+.admin-col-name { width: 16%; }
+.admin-col-session { width: 20%; }
+.admin-col-contacts { width: 18%; }
+.admin-col-car { width: 22%; }
+.admin-col-status { width: 16%; }
+.admin-col-actions { width: 120px; }
+
+.admin-table th,
+.admin-table td {
+  padding: 14px 12px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.admin-table td {
+  overflow: hidden;
+}
+
+.admin-table th {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.admin-table-action {
+  min-height: 40px;
+  padding: 8px 14px;
+}
+
+.admin-table-primary,
+.admin-table-secondary,
+.admin-table-warn {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.admin-table td:nth-child(2) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.admin-table td:nth-child(5) {
+  white-space: normal;
+}
+
+.admin-table-secondary,
+.admin-table-warn {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.admin-table-secondary a,
+.admin-booking-detail-panel a {
+  color: var(--action);
+  text-decoration: underline;
+}
+
+.admin-table td:nth-child(3) .admin-table-secondary {
+  white-space: normal;
+}
+
+.admin-table-action {
+  white-space: nowrap;
+}
+
+.admin-table-warn {
+  color: var(--action);
+  white-space: normal;
+}
+
+@media (max-width: 980px) {
+  .admin-table {
+    min-width: 920px;
+  }
+
+  .admin-student-table {
+    min-width: 0;
+  }
+}
+
+.admin-booking-detail td {
+  padding: 0;
+  overflow: visible;
+  background: #f7f7f7;
+}
+
+.admin-booking-detail-panel {
+  padding: 18px 16px 20px;
+}
+
+.admin-booking-form {
+  display: grid;
+  gap: 12px;
+  align-items: end;
+}
+
+.admin-booking-form-transfer {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.admin-booking-form-car {
+  grid-template-columns: minmax(140px, 180px) minmax(0, 1fr) auto;
+}
+
+.admin-booking-form-own,
+.admin-booking-form-details {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.admin-booking-form .button {
+  min-height: 44px;
+  width: fit-content;
+  white-space: nowrap;
+}
+
+.admin-booking-form-details .button {
+  grid-column: 1 / -1;
+}
+
+.admin-booking-card {
+  display: grid;
+  gap: 16px;
+}
+
+.admin-booking-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.admin-notify-failed {
+  display: grid;
+  gap: 8px;
+  color: var(--action);
+}
+
+.admin-notify-failed ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.admin-student-bookings,
+.admin-student-visits {
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+}
+
+.admin-student-table td {
+  overflow: visible;
+  white-space: normal;
+  vertical-align: top;
+}
+
+.admin-student-table .admin-table-primary,
+.admin-student-table .admin-table-secondary {
+  white-space: normal;
+}
+
+.admin-student-table td > .admin-student-visit {
+  margin-top: 10px;
+}
+
+.admin-student-visit {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.admin-student-visit p {
+  margin: 0;
+  min-width: 0;
+}
+
+.admin-student-empty {
+  margin: 0;
+  color: var(--muted);
+}
+
+.admin-student-visits a:hover {
+  color: var(--action);
+}
+
+.admin-student-visits-toggle {
+  margin-top: 10px;
+  min-height: 40px;
+  padding: 8px 14px;
+}
+
+@media (max-width: 720px) {
+  .admin-student-visit {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
+.admin-session-book {
+  display: grid;
+  gap: 12px;
+}
+
 .admin-error {
   color: var(--action);
   font-size: 14px;
@@ -110,6 +426,20 @@
 
 @media (max-width: 720px) {
   .admin-row {
+    grid-template-columns: 1fr;
+  }
+
+  .admin-week-nav,
+  .admin-head,
+  .admin-section-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .admin-booking-form-transfer,
+  .admin-booking-form-car,
+  .admin-booking-form-own,
+  .admin-booking-form-details {
     grid-template-columns: 1fr;
   }
 }

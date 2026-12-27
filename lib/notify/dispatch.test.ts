@@ -1,0 +1,489 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { after, before, test } from "node:test";
+import { ensureDb } from "@/lib/db";
+import { createAdminBooking, createSiteBooking } from "@/lib/booking/bookings";
+import { createSession } from "@/lib/booking/sessions";
+import {
+  listFailedNotifications,
+  notifyBookingEvent,
+  retryFailedNotifications,
+  studentChannels,
+  type NotifySenders,
+} from "./dispatch.ts";
+
+const TEST_DATE_PREFIX = "2099-10-";
+const TEST_PHONE_PREFIX = "task10-test-";
+
+function loadEnvFile() {
+  if (process.env.DATABASE_URL) return;
+  let text = "";
+  try {
+    text = readFileSync(".env", "utf8");
+  } catch {
+    return;
+  }
+  for (const line of text.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const eq = trimmed.indexOf("=");
+    if (eq <= 0) continue;
+    const key = trimmed.slice(0, eq).trim();
+    let value = trimmed.slice(eq + 1).trim();
+    if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
+      value = value.slice(1, -1);
+    }
+    if (process.env[key] === undefined) {
+      process.env[key] = value;
+    }
+  }
+}
+
+loadEnvFile();
+
+function uniquePhone() {
+  return `${TEST_PHONE_PREFIX}${randomUUID()}`;
+}
+
+function ownCarInput(sessionId: number, telegramNick: string | null = "slide_user") {
+  return {
+    sessionId,
+    fullName: "Иван Иванов",
+    phone: uniquePhone(),
+    email: `${randomUUID()}@task10.test`,
+    telegramNick,
+    carMode: "own" as const,
+    ownMake: "ВАЗ",
+    ownModel: "2107",
+    ownPlate: "А111АА777",
+    comment: "Тест",
+    consent: true,
+  };
+}
+
+async function cleanupTestRows() {
+  const db = await ensureDb();
+  await db.query(
+    `DELETE FROM booking_events
+     WHERE booking_id IN (
+       SELECT b.id FROM bookings b
+       JOIN sessions s ON s.id = b.session_id
+       WHERE s.date::text LIKE $1
+          OR b.student_id IN (
+            SELECT id FROM students
+            WHERE phone LIKE $2 OR email LIKE $3
+          )
+     )`,
+    [`${TEST_DATE_PREFIX}%`, `${TEST_PHONE_PREFIX}%`, "%@task10.test"],
+  );
+  await db.query(
+    `DELETE FROM notification_log
+     WHERE booking_id IN (
+       SELECT b.id FROM bookings b
+       JOIN sessions s ON s.id = b.session_id
+       WHERE s.date::text LIKE $1
+          OR b.student_id IN (
+            SELECT id FROM students
+            WHERE phone LIKE $2 OR email LIKE $3
+          )
+     )`,
+    [`${TEST_DATE_PREFIX}%`, `${TEST_PHONE_PREFIX}%`, "%@task10.test"],
+  );
+  const movedSessions = await db.query<{ id: number }>(
+    `SELECT DISTINCT b.session_id AS id
+     FROM bookings b
+     JOIN students st ON st.id = b.student_id
+     JOIN sessions s ON s.id = b.session_id
+     WHERE s.date = '2020-01-15'
+       AND (st.phone LIKE $1 OR st.email LIKE $2)`,
+    [`${TEST_PHONE_PREFIX}%`, "%@task10.test"],
+  );
+  await db.query(
+    `DELETE FROM bookings
+     WHERE session_id IN (SELECT id FROM sessions WHERE date::text LIKE $1)
+        OR student_id IN (
+          SELECT id FROM students
+          WHERE phone LIKE $2 OR email LIKE $3
+        )`,
+    [`${TEST_DATE_PREFIX}%`, `${TEST_PHONE_PREFIX}%`, "%@task10.test"],
+  );
+  await db.query("DELETE FROM sessions WHERE date::text LIKE $1", [`${TEST_DATE_PREFIX}%`]);
+  if (movedSessions.rows.length > 0) {
+    await db.query("DELETE FROM sessions WHERE id = ANY($1::int[])", [
+      movedSessions.rows.map((row) => row.id),
+    ]);
+  }
+  await db.query(
+    "DELETE FROM students WHERE phone LIKE $1 OR email LIKE $2",
+    [`${TEST_PHONE_PREFIX}%`, "%@task10.test"],
+  );
+}
+
+async function createTestSession(date: string, capacity = 3) {
+  const created = await createSession({
+    venue: "dzerzhinsky",
+    date,
+    startTime: "21:00",
+    endTime: "23:00",
+    capacity,
+  });
+  assert.equal(created.error, undefined);
+  const db = await ensureDb();
+  const result = await db.query<{ id: number }>(
+    `SELECT id FROM sessions
+     WHERE venue = 'dzerzhinsky' AND date = $1
+       AND to_char(start_time, 'HH24:MI') = '21:00'
+       AND to_char(end_time, 'HH24:MI') = '23:00'
+     ORDER BY id DESC
+     LIMIT 1`,
+    [date],
+  );
+  const id = result.rows[0]?.id;
+  assert.ok(id, `expected session ${date}`);
+  return id;
+}
+
+type FakeLog = {
+  students: { nick: string; message: string }[];
+  staff: { bookingId: number; text: string }[];
+};
+
+function fakeSenders(options?: {
+  failStudent?: boolean;
+  failStaff?: boolean;
+}): { senders: NotifySenders; log: FakeLog } {
+  const log: FakeLog = { students: [], staff: [] };
+  return {
+    log,
+    senders: {
+      telegramStudent: async (input) => {
+        if (options?.failStudent) throw new Error("school telegram down");
+        log.students.push(input);
+      },
+      telegramStaff: async (input) => {
+        if (options?.failStaff) throw new Error("staff telegram down");
+        log.staff.push(input);
+      },
+    },
+  };
+}
+
+async function notificationRows(bookingId: number) {
+  const db = await ensureDb();
+  const result = await db.query<{
+    channel: string;
+    event: string;
+    status: string;
+    error: string | null;
+  }>(
+    `SELECT channel, event, status, error
+     FROM notification_log
+     WHERE booking_id = $1
+     ORDER BY id ASC`,
+    [bookingId],
+  );
+  return result.rows;
+}
+
+before(async () => {
+  if (!process.env.DATABASE_URL) {
+    throw new Error("DATABASE_URL is not set");
+  }
+  await cleanupTestRows();
+});
+
+after(async () => {
+  try {
+    await cleanupTestRows();
+  } finally {
+    const db = await ensureDb();
+    await db.end();
+  }
+});
+
+test("student telegram is used when a nick is present", () => {
+  assert.deepEqual(studentChannels({ telegramNick: null }), []);
+  assert.deepEqual(studentChannels({ telegramNick: "slide_user" }), ["telegram_student"]);
+});
+
+test("notifyBookingEvent sends student telegram, plus staff for site received", async () => {
+  const sessionId = await createTestSession(`${TEST_DATE_PREFIX}01`);
+  const created = await createSiteBooking(ownCarInput(sessionId, "slide_user"));
+  assert.equal("bookingId" in created, true);
+  if (!("bookingId" in created)) return;
+
+  const { senders, log } = fakeSenders();
+  await notifyBookingEvent(created.bookingId, "received", senders);
+
+  assert.equal(log.students.length, 1);
+  assert.equal(log.staff.length, 1);
+  assert.equal(log.students[0]?.nick, "slide_user");
+  assert.match(log.staff[0]?.text ?? "", new RegExp(`#${created.bookingId}`));
+  assert.match(log.staff[0]?.text ?? "", /ФИО: Иван Иванов/);
+  assert.match(log.staff[0]?.text ?? "", /Машина: ВАЗ 2107, А111АА777/);
+  assert.match(log.staff[0]?.text ?? "", /Почта: /);
+  assert.match(log.staff[0]?.text ?? "", /TG: @slide_user/);
+  assert.doesNotMatch(log.staff[0]?.text ?? "", /Посетил занятий:/);
+
+  const rows = await notificationRows(created.bookingId);
+  assert.deepEqual(
+    rows.map((row) => [row.channel, row.event, row.status]),
+    [
+      ["telegram_student", "received", "sent"],
+      ["telegram_staff", "received", "sent"],
+    ],
+  );
+});
+
+test("staff message includes contacts and past visit count", async () => {
+  const pastSessionId = await createTestSession(`${TEST_DATE_PREFIX}11`);
+  const phone = uniquePhone();
+  const pastInput = { ...ownCarInput(pastSessionId, "slide_user"), phone };
+  const pastBooking = await createAdminBooking(pastInput);
+  assert.equal("bookingId" in pastBooking, true);
+
+  const db = await ensureDb();
+  await db.query("UPDATE sessions SET date = '2020-01-15' WHERE id = $1", [pastSessionId]);
+
+  const sessionId = await createTestSession(`${TEST_DATE_PREFIX}12`);
+  const created = await createSiteBooking({ ...ownCarInput(sessionId, "slide_user"), phone });
+  assert.equal("bookingId" in created, true);
+  if (!("bookingId" in created)) return;
+
+  const { senders, log } = fakeSenders();
+  await notifyBookingEvent(created.bookingId, "received", senders);
+  assert.match(log.staff[0]?.text ?? "", /Посетил занятий: 1/);
+  assert.match(log.staff[0]?.text ?? "", /Телефон: /);
+});
+
+test("staff message shows rental car name", async () => {
+  const sessionId = await createTestSession(`${TEST_DATE_PREFIX}13`);
+  const db = await ensureDb();
+  const fleet = await db.query<{ id: number; name: string; plate: string }>(
+    "SELECT id, name, plate FROM fleet_cars WHERE rentable = TRUE ORDER BY id ASC LIMIT 1",
+  );
+  const car = fleet.rows[0];
+  assert.ok(car);
+
+  const created = await createSiteBooking({
+    sessionId,
+    fullName: "Иван Иванов",
+    phone: uniquePhone(),
+    email: `${randomUUID()}@task10.test`,
+    telegramNick: "slide_user",
+    carMode: "rental",
+    fleetCarId: car.id,
+    consent: true,
+  });
+  assert.equal("bookingId" in created, true);
+  if (!("bookingId" in created)) return;
+
+  const { senders, log } = fakeSenders();
+  await notifyBookingEvent(created.bookingId, "received", senders);
+  assert.match(log.staff[0]?.text ?? "", new RegExp(`Машина: ${car.name}, ${car.plate}`));
+  assert.match(log.staff[0]?.text ?? "", /TG: @slide_user/);
+});
+
+test("notifyBookingEvent skips student telegram without a nick", async () => {
+  const sessionId = await createTestSession(`${TEST_DATE_PREFIX}02`);
+  const created = await createSiteBooking(ownCarInput(sessionId, "slide_user"));
+  assert.equal("bookingId" in created, true);
+  if (!("bookingId" in created)) return;
+
+  const db = await ensureDb();
+  await db.query(
+    `UPDATE students SET telegram_nick = NULL
+     WHERE id = (SELECT student_id FROM bookings WHERE id = $1)`,
+    [created.bookingId],
+  );
+
+  const { senders, log } = fakeSenders();
+  await notifyBookingEvent(created.bookingId, "received", senders);
+
+  assert.equal(log.students.length, 0);
+  assert.equal(log.staff.length, 1);
+  const rows = await notificationRows(created.bookingId);
+  assert.equal(
+    rows.some((row) => row.channel === "telegram_student"),
+    false,
+  );
+});
+
+test("staff bot is not sent for admin bookings or later events", async () => {
+  const sessionId = await createTestSession(`${TEST_DATE_PREFIX}03`);
+  const adminCreated = await createAdminBooking(ownCarInput(sessionId));
+  assert.equal("bookingId" in adminCreated, true);
+  if (!("bookingId" in adminCreated)) return;
+
+  const adminNotify = fakeSenders();
+  await notifyBookingEvent(adminCreated.bookingId, "approved", adminNotify.senders);
+  assert.equal(adminNotify.log.students.length, 1);
+  assert.equal(adminNotify.log.staff.length, 0);
+
+  const siteCreated = await createSiteBooking(ownCarInput(sessionId));
+  assert.equal("bookingId" in siteCreated, true);
+  if (!("bookingId" in siteCreated)) return;
+  const approved = fakeSenders();
+  await notifyBookingEvent(siteCreated.bookingId, "approved", approved.senders);
+  assert.equal(approved.log.staff.length, 0);
+});
+
+test("notification failure writes failed log and does not throw or change booking status", async () => {
+  const sessionId = await createTestSession(`${TEST_DATE_PREFIX}04`);
+  const created = await createSiteBooking(ownCarInput(sessionId));
+  assert.equal("bookingId" in created, true);
+  if (!("bookingId" in created)) return;
+
+  const { senders } = fakeSenders({ failStudent: true, failStaff: true });
+  await notifyBookingEvent(created.bookingId, "received", senders);
+
+  const db = await ensureDb();
+  const booking = await db.query<{ status: string }>("SELECT status FROM bookings WHERE id = $1", [
+    created.bookingId,
+  ]);
+  assert.equal(booking.rows[0]?.status, "pending");
+
+  const rows = await notificationRows(created.bookingId);
+  assert.equal(rows.length, 2);
+  assert.equal(
+    rows.every((row) => row.status === "failed" && row.error),
+    true,
+  );
+});
+
+test("missing Telegram env writes failed without throwing", async () => {
+  const sessionId = await createTestSession(`${TEST_DATE_PREFIX}05`);
+  const created = await createSiteBooking(ownCarInput(sessionId));
+  assert.equal("bookingId" in created, true);
+  if (!("bookingId" in created)) return;
+
+  const keys = [
+    "TELEGRAM_STAFF_BOT_TOKEN",
+    "TELEGRAM_STAFF_CHAT_ID",
+    "TELEGRAM_SCHOOL_API_ID",
+    "TELEGRAM_SCHOOL_API_HASH",
+    "TELEGRAM_SCHOOL_SESSION",
+  ] as const;
+  const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+  for (const key of keys) {
+    delete process.env[key];
+  }
+  try {
+    await notifyBookingEvent(created.bookingId, "received");
+  } finally {
+    for (const key of keys) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key];
+    }
+  }
+
+  const rows = await notificationRows(created.bookingId);
+  assert.equal(rows.length >= 2, true);
+  assert.equal(
+    rows.every((row) => row.status === "failed" && row.error),
+    true,
+  );
+});
+
+test("a hung notification sender fails, writes failed, and does not change booking status", async () => {
+  const sessionId = await createTestSession(`${TEST_DATE_PREFIX}08`);
+  const created = await createSiteBooking(ownCarInput(sessionId));
+  assert.equal("bookingId" in created, true);
+  if (!("bookingId" in created)) return;
+
+  const previousTimeout = process.env.NOTIFY_TIMEOUT_MS;
+  process.env.NOTIFY_TIMEOUT_MS = "40";
+  const started = Date.now();
+  try {
+    await notifyBookingEvent(created.bookingId, "received", {
+      telegramStudent: () => new Promise(() => {}),
+      telegramStaff: async () => {},
+    });
+  } finally {
+    if (previousTimeout === undefined) delete process.env.NOTIFY_TIMEOUT_MS;
+    else process.env.NOTIFY_TIMEOUT_MS = previousTimeout;
+  }
+  // Default notify timeout is 10s; 8s still catches a missing timeout
+  // while allowing remote DB latency around the 40ms sender timeout.
+  assert.equal(Date.now() - started < 8000, true);
+
+  const db = await ensureDb();
+  const booking = await db.query<{ status: string }>("SELECT status FROM bookings WHERE id = $1", [
+    created.bookingId,
+  ]);
+  assert.equal(booking.rows[0]?.status, "pending");
+
+  const rows = await notificationRows(created.bookingId);
+  const student = rows.find((row) => row.channel === "telegram_student");
+  assert.equal(student?.status, "failed");
+  assert.match(student?.error ?? "", /timed out|timeout/i);
+});
+
+test("retryFailedNotifications resends only channels whose latest row is failed", async () => {
+  const sessionId = await createTestSession(`${TEST_DATE_PREFIX}06`);
+  const created = await createSiteBooking(ownCarInput(sessionId));
+  assert.equal("bookingId" in created, true);
+  if (!("bookingId" in created)) return;
+
+  const first = fakeSenders({ failStudent: true });
+  await notifyBookingEvent(created.bookingId, "received", first.senders);
+
+  const retry = fakeSenders();
+  await retryFailedNotifications(created.bookingId, retry.senders);
+  assert.equal(retry.log.students.length, 1);
+  assert.equal(retry.log.staff.length, 0);
+
+  const rows = await notificationRows(created.bookingId);
+  const studentRows = rows.filter((row) => row.channel === "telegram_student");
+  assert.equal(studentRows.length, 2);
+  assert.equal(studentRows[0]?.status, "failed");
+  assert.equal(studentRows[1]?.status, "sent");
+  assert.equal(
+    rows.filter((row) => row.channel === "telegram_staff").every((row) => row.status === "sent"),
+    true,
+  );
+});
+
+test("failed received telegram stays listed and retryable after a later approved telegram succeeds", async () => {
+  const sessionId = await createTestSession(`${TEST_DATE_PREFIX}07`);
+  const created = await createSiteBooking(ownCarInput(sessionId));
+  assert.equal("bookingId" in created, true);
+  if (!("bookingId" in created)) return;
+
+  const received = fakeSenders({ failStudent: true });
+  await notifyBookingEvent(created.bookingId, "received", received.senders);
+
+  const approved = fakeSenders();
+  await notifyBookingEvent(created.bookingId, "approved", approved.senders);
+  assert.equal(approved.log.students.length, 1);
+
+  const listed = await listFailedNotifications([created.bookingId]);
+  const failed = listed.get(created.bookingId) ?? [];
+  assert.equal(
+    failed.some((row) => row.channel === "telegram_student" && row.event === "received"),
+    true,
+  );
+
+  const retry = fakeSenders();
+  await retryFailedNotifications(created.bookingId, retry.senders);
+  assert.equal(retry.log.students.length, 1);
+  assert.match(retry.log.students[0]?.message ?? "", /Заявка принята/);
+  assert.equal(retry.log.staff.length, 0);
+
+  const afterRetry = await listFailedNotifications([created.bookingId]);
+  const remaining = afterRetry.get(created.bookingId) ?? [];
+  assert.equal(
+    remaining.some((row) => row.channel === "telegram_student" && row.event === "received"),
+    false,
+  );
+
+  const rows = await notificationRows(created.bookingId);
+  const receivedStudent = rows.filter((row) => row.channel === "telegram_student" && row.event === "received");
+  assert.equal(receivedStudent.length, 2);
+  assert.equal(receivedStudent[0]?.status, "failed");
+  assert.equal(receivedStudent[1]?.status, "sent");
+});

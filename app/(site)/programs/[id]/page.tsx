@@ -3,10 +3,13 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Arrow } from "@/components/arrow";
 import { BookButton } from "@/components/booking";
+import { JsonLd } from "@/components/json-ld";
 import { ProgramPhoto } from "@/components/program-photo";
 import { Lesson } from "@/components/lesson";
 import { ProgramGrid } from "@/components/program-card";
 import { getProgram, programs } from "@/content/site";
+import { breadcrumbGraph } from "@/lib/json-ld";
+import { pageMetadata } from "@/lib/seo";
 
 type ProgramPageProps = {
   params: Promise<{ id: string }>;
@@ -20,7 +23,11 @@ export async function generateMetadata({ params }: ProgramPageProps): Promise<Me
   const { id } = await params;
   const program = getProgram(id);
   if (!program) notFound();
-  return { title: program.title };
+  return pageMetadata({
+    title: program.title,
+    description: program.intro,
+    path: `/programs/${program.id}`,
+  });
 }
 
 export default async function ProgramPage({ params }: ProgramPageProps) {
@@ -32,6 +39,13 @@ export default async function ProgramPage({ params }: ProgramPageProps) {
 
   return (
     <>
+      <JsonLd
+        data={breadcrumbGraph([
+          { name: "Главная", path: "/" },
+          { name: "Программы", path: "/programs" },
+          { name: program.title, path: `/programs/${program.id}` },
+        ])}
+      />
       <section className="shell section detail">
         <Link className="back" href="/programs">
           ← Все программы

@@ -10,7 +10,7 @@ export function SiteHeader() {
     <header className="header">
       <div className="shell header-inner">
         <Link className="site-logo" href="/" aria-label="Slide Studio — главная">
-          <Image src="/brand.png" width={422} height={112} alt="" />
+          <Image src="/brand.png" width={422} height={112} alt="Slide Studio" />
         </Link>
         <Suspense fallback={<nav aria-label="Главная навигация" />}>
           <SiteNav />
