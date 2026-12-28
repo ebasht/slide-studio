@@ -150,13 +150,15 @@ async function createTestSession(date: string, capacity = 3) {
 type FakeLog = {
   students: { nick: string; message: string }[];
   staff: { bookingId: number; text: string }[];
+  emails: { to: string; subject: string; text: string; html: string }[];
 };
 
 function fakeSenders(options?: {
   failStudent?: boolean;
   failStaff?: boolean;
+  failEmail?: boolean;
 }): { senders: NotifySenders; log: FakeLog } {
-  const log: FakeLog = { students: [], staff: [] };
+  const log: FakeLog = { students: [], staff: [], emails: [] };
   return {
     log,
     senders: {
@@ -167,6 +169,11 @@ function fakeSenders(options?: {
       telegramStaff: async (input) => {
         if (options?.failStaff) throw new Error("staff telegram down");
         log.staff.push(input);
+      },
+      email: async (input) => {
+        if (options?.failEmail) throw new Error("postbox down");
+        log.emails.push(input);
+        return { messageId: `email-${log.emails.length}` };
       },
     },
   };
@@ -193,6 +200,11 @@ before(async () => {
   if (!process.env.DATABASE_URL) {
     throw new Error("DATABASE_URL is not set");
   }
+  process.env.EMAIL_ENABLED = "true";
+  process.env.EMAIL_ADMIN = "admin@task10.test";
+  process.env.EMAIL_FROM = "notifications@slide-studio.ru";
+  process.env.EMAIL_FROM_NAME = "Slide Studio";
+  process.env.EMAIL_REPLY_TO = "admin@task10.test";
   await cleanupTestRows();
 });
 
@@ -205,9 +217,15 @@ after(async () => {
   }
 });
 
-test("student telegram is used when a nick is present", () => {
-  assert.deepEqual(studentChannels({ telegramNick: null }), []);
-  assert.deepEqual(studentChannels({ telegramNick: "slide_user" }), ["telegram_student"]);
+test("student channels include email for a valid address and telegram when a nick is present", () => {
+  assert.deepEqual(studentChannels({ email: "ivan@example.com", telegramNick: null }), ["email"]);
+  assert.deepEqual(studentChannels({ email: "ivan@example.com", telegramNick: "slide_user" }), [
+    "email",
+    "telegram_student",
+  ]);
+  assert.deepEqual(studentChannels({ email: "not-an-email", telegramNick: "slide_user" }), [
+    "telegram_student",
+  ]);
 });
 
 test("notifyBookingEvent sends student telegram, plus staff for site received", async () => {
@@ -221,7 +239,10 @@ test("notifyBookingEvent sends student telegram, plus staff for site received", 
 
   assert.equal(log.students.length, 1);
   assert.equal(log.staff.length, 1);
+  assert.equal(log.emails.length, 2);
   assert.equal(log.students[0]?.nick, "slide_user");
+  assert.equal(log.emails.some((mail) => mail.subject === "Заявка принята"), true);
+  assert.equal(log.emails.some((mail) => mail.subject.startsWith("Новая заявка #")), true);
   assert.match(log.staff[0]?.text ?? "", new RegExp(`#${created.bookingId}`));
   assert.match(log.staff[0]?.text ?? "", /ФИО: Иван Иванов/);
   assert.match(log.staff[0]?.text ?? "", /Машина: ВАЗ 2107, А111АА777/);
@@ -233,8 +254,10 @@ test("notifyBookingEvent sends student telegram, plus staff for site received", 
   assert.deepEqual(
     rows.map((row) => [row.channel, row.event, row.status]),
     [
+      ["email", "received", "sent"],
       ["telegram_student", "received", "sent"],
       ["telegram_staff", "received", "sent"],
+      ["email_admin", "received", "sent"],
     ],
   );
 });
@@ -306,6 +329,7 @@ test("notifyBookingEvent skips student telegram without a nick", async () => {
 
   assert.equal(log.students.length, 0);
   assert.equal(log.staff.length, 1);
+  assert.equal(log.emails.length, 2);
   const rows = await notificationRows(created.bookingId);
   assert.equal(
     rows.some((row) => row.channel === "telegram_student"),
@@ -323,6 +347,8 @@ test("staff bot is not sent for admin bookings or later events", async () => {
   await notifyBookingEvent(adminCreated.bookingId, "approved", adminNotify.senders);
   assert.equal(adminNotify.log.students.length, 1);
   assert.equal(adminNotify.log.staff.length, 0);
+  assert.equal(adminNotify.log.emails.length, 1);
+  assert.equal(adminNotify.log.emails[0]?.subject, "Заявка одобрена");
 
   const siteCreated = await createSiteBooking(ownCarInput(sessionId));
   assert.equal("bookingId" in siteCreated, true);
@@ -338,7 +364,7 @@ test("notification failure writes failed log and does not throw or change bookin
   assert.equal("bookingId" in created, true);
   if (!("bookingId" in created)) return;
 
-  const { senders } = fakeSenders({ failStudent: true, failStaff: true });
+  const { senders } = fakeSenders({ failStudent: true, failStaff: true, failEmail: true });
   await notifyBookingEvent(created.bookingId, "received", senders);
 
   const db = await ensureDb();
@@ -348,7 +374,7 @@ test("notification failure writes failed log and does not throw or change bookin
   assert.equal(booking.rows[0]?.status, "pending");
 
   const rows = await notificationRows(created.bookingId);
-  assert.equal(rows.length, 2);
+  assert.equal(rows.length, 4);
   assert.equal(
     rows.every((row) => row.status === "failed" && row.error),
     true,
@@ -382,9 +408,14 @@ test("missing Telegram env writes failed without throwing", async () => {
   }
 
   const rows = await notificationRows(created.bookingId);
-  assert.equal(rows.length >= 2, true);
+  const telegramRows = rows.filter((row) => row.channel.startsWith("telegram_"));
+  assert.equal(telegramRows.length >= 2, true);
   assert.equal(
-    rows.every((row) => row.status === "failed" && row.error),
+    telegramRows.every((row) => row.status === "failed" && row.error),
+    true,
+  );
+  assert.equal(
+    rows.filter((row) => row.channel === "email" || row.channel === "email_admin").every((row) => row.status === "skipped"),
     true,
   );
 });
@@ -402,6 +433,7 @@ test("a hung notification sender fails, writes failed, and does not change booki
     await notifyBookingEvent(created.bookingId, "received", {
       telegramStudent: () => new Promise(() => {}),
       telegramStaff: async () => {},
+      email: async () => ({ messageId: "email-ok" }),
     });
   } finally {
     if (previousTimeout === undefined) delete process.env.NOTIFY_TIMEOUT_MS;
@@ -429,13 +461,14 @@ test("retryFailedNotifications resends only channels whose latest row is failed"
   assert.equal("bookingId" in created, true);
   if (!("bookingId" in created)) return;
 
-  const first = fakeSenders({ failStudent: true });
+  const first = fakeSenders({ failStudent: true, failEmail: true });
   await notifyBookingEvent(created.bookingId, "received", first.senders);
 
   const retry = fakeSenders();
   await retryFailedNotifications(created.bookingId, retry.senders);
   assert.equal(retry.log.students.length, 1);
   assert.equal(retry.log.staff.length, 0);
+  assert.equal(retry.log.emails.length, 2);
 
   const rows = await notificationRows(created.bookingId);
   const studentRows = rows.filter((row) => row.channel === "telegram_student");
@@ -486,4 +519,109 @@ test("failed received telegram stays listed and retryable after a later approved
   assert.equal(receivedStudent.length, 2);
   assert.equal(receivedStudent[0]?.status, "failed");
   assert.equal(receivedStudent[1]?.status, "sent");
+});
+
+test("invalid student email is skipped and later events still notify", async () => {
+  const sessionId = await createTestSession(`${TEST_DATE_PREFIX}14`);
+  const created = await createSiteBooking(ownCarInput(sessionId));
+  assert.equal("bookingId" in created, true);
+  if (!("bookingId" in created)) return;
+
+  const db = await ensureDb();
+  await db.query(
+    `UPDATE students SET email = 'not-an-email'
+     WHERE id = (SELECT student_id FROM bookings WHERE id = $1)`,
+    [created.bookingId],
+  );
+
+  const received = fakeSenders();
+  await notifyBookingEvent(created.bookingId, "received", received.senders);
+  assert.equal(received.log.emails.some((mail) => mail.subject === "Заявка принята"), false);
+  assert.equal(received.log.emails.some((mail) => mail.subject.startsWith("Новая заявка #")), true);
+
+  const rows = await notificationRows(created.bookingId);
+  assert.equal(
+    rows.some((row) => row.channel === "email" && row.event === "received" && row.status === "skipped"),
+    true,
+  );
+
+  const approved = fakeSenders();
+  await notifyBookingEvent(created.bookingId, "approved", approved.senders);
+  assert.equal(approved.log.emails.length, 0);
+});
+
+test("disabled email is skipped and does not call the provider", async () => {
+  const sessionId = await createTestSession(`${TEST_DATE_PREFIX}15`);
+  const created = await createSiteBooking(ownCarInput(sessionId));
+  assert.equal("bookingId" in created, true);
+  if (!("bookingId" in created)) return;
+
+  const previous = process.env.EMAIL_ENABLED;
+  process.env.EMAIL_ENABLED = "false";
+  try {
+    const { senders, log } = fakeSenders();
+    await notifyBookingEvent(created.bookingId, "received", senders);
+    assert.equal(log.emails.length, 0);
+  } finally {
+    if (previous === undefined) delete process.env.EMAIL_ENABLED;
+    else process.env.EMAIL_ENABLED = previous;
+  }
+
+  const rows = await notificationRows(created.bookingId);
+  assert.equal(
+    rows.filter((row) => row.channel === "email" || row.channel === "email_admin").every((row) => row.status === "skipped"),
+    true,
+  );
+});
+
+test("student email is sent for approval, rejection, transfer, car change and cancel", async () => {
+  const sessionId = await createTestSession(`${TEST_DATE_PREFIX}17`);
+  const created = await createSiteBooking(ownCarInput(sessionId));
+  assert.equal("bookingId" in created, true);
+  if (!("bookingId" in created)) return;
+
+  for (const event of ["approved", "rejected", "transferred", "car_changed", "cancelled"] as const) {
+    const notify = fakeSenders();
+    await notifyBookingEvent(created.bookingId, event, notify.senders);
+    assert.equal(notify.log.emails.length, 1);
+    assert.equal(notify.log.staff.length, 0);
+    assert.equal(
+      notify.log.emails[0]?.subject,
+      {
+        approved: "Заявка одобрена",
+        rejected: "Заявка отклонена",
+        transferred: "Запись перенесена",
+        car_changed: "Машина в заявке изменена",
+        cancelled: "Запись отменена",
+      }[event],
+    );
+  }
+});
+
+test("failed student email is listed and retried", async () => {
+  const sessionId = await createTestSession(`${TEST_DATE_PREFIX}16`);
+  const created = await createSiteBooking(ownCarInput(sessionId));
+  assert.equal("bookingId" in created, true);
+  if (!("bookingId" in created)) return;
+
+  const first = fakeSenders({ failEmail: true });
+  await notifyBookingEvent(created.bookingId, "received", first.senders);
+
+  const listed = await listFailedNotifications([created.bookingId]);
+  const failed = listed.get(created.bookingId) ?? [];
+  assert.equal(
+    failed.some((row) => row.channel === "email" && row.event === "received"),
+    true,
+  );
+
+  const retry = fakeSenders();
+  await retryFailedNotifications(created.bookingId, retry.senders);
+  assert.equal(retry.log.emails.some((mail) => mail.subject === "Заявка принята"), true);
+
+  const afterRetry = await listFailedNotifications([created.bookingId]);
+  const remaining = afterRetry.get(created.bookingId) ?? [];
+  assert.equal(
+    remaining.some((row) => row.channel === "email" && row.event === "received"),
+    false,
+  );
 });

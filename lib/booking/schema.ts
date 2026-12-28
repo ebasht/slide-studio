@@ -58,7 +58,7 @@ CREATE TABLE IF NOT EXISTS app_meta (
 CREATE TABLE IF NOT EXISTS notification_log (
   id SERIAL PRIMARY KEY,
   booking_id INTEGER REFERENCES bookings(id),
-  channel TEXT NOT NULL CHECK (channel IN ('email', 'telegram_student', 'telegram_staff')),
+  channel TEXT NOT NULL CHECK (channel IN ('email', 'email_admin', 'telegram_student', 'telegram_staff')),
   event TEXT NOT NULL,
   status TEXT NOT NULL CHECK (status IN ('sent', 'failed', 'skipped')),
   error TEXT,

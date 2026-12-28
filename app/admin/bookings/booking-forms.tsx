@@ -47,6 +47,7 @@ const EVENT_LABEL: Record<string, string> = {
 
 const CHANNEL_LABEL: Record<string, string> = {
   email: "почта",
+  email_admin: "почта администратору",
   telegram_student: "Telegram ученику",
   telegram_staff: "Telegram сотрудникам",
 };

@@ -56,6 +56,51 @@ async function seedFleetOnce(db: Pool) {
   }
 }
 
+const NOTIFICATION_CHANNEL_LOCK = 87236401;
+
+async function migrateNotificationLogChannels(db: Pool) {
+  const client = await db.connect();
+  try {
+    await client.query("SELECT pg_advisory_lock($1)", [NOTIFICATION_CHANNEL_LOCK]);
+    const current = await client.query<{ definition: string }>(
+      `SELECT pg_get_constraintdef(oid) AS definition
+       FROM pg_constraint
+       WHERE conrelid = 'notification_log'::regclass
+         AND conname = 'notification_log_channel_check'`,
+    );
+    if (current.rows[0]?.definition.includes("email_admin")) {
+      return;
+    }
+
+    await client.query(`
+      DO $$
+      DECLARE constraint_name text;
+      BEGIN
+        FOR constraint_name IN
+          SELECT conname
+          FROM pg_constraint
+          WHERE conrelid = 'notification_log'::regclass
+            AND contype = 'c'
+            AND pg_get_constraintdef(oid) LIKE '%channel%'
+        LOOP
+          EXECUTE format('ALTER TABLE notification_log DROP CONSTRAINT %I', constraint_name);
+        END LOOP;
+      END $$;
+    `);
+    await client.query(`
+      ALTER TABLE notification_log
+      ADD CONSTRAINT notification_log_channel_check
+      CHECK (channel IN ('email', 'email_admin', 'telegram_student', 'telegram_staff'))
+    `);
+  } finally {
+    try {
+      await client.query("SELECT pg_advisory_unlock($1)", [NOTIFICATION_CHANNEL_LOCK]);
+    } finally {
+      client.release();
+    }
+  }
+}
+
 async function initDb() {
   const db = getPool();
   await db.query(`
@@ -71,6 +116,7 @@ async function initDb() {
 
   await db.query(BOOKING_SCHEMA_SQL);
   await db.query(`ALTER TABLE fleet_cars ADD COLUMN IF NOT EXISTS plate TEXT NOT NULL DEFAULT ''`);
+  await migrateNotificationLogChannels(db);
 
   const winterSeeded = await db.query("SELECT 1 FROM app_meta WHERE key = $1", [WINTER_DATES_SEEDED_KEY]);
   if ((winterSeeded.rowCount ?? 0) === 0) {

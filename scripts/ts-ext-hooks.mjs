@@ -28,6 +28,13 @@ export async function resolve(specifier, context, nextResolve) {
     };
   }
 
+  if (specifier === "server-only") {
+    return {
+      shortCircuit: true,
+      url: pathToFileURL(join(projectRoot, "scripts/server-only-stub.mjs")).href,
+    };
+  }
+
   if (specifier.startsWith("@/")) {
     const resolved = resolveTsPath(join(projectRoot, specifier.slice(2)));
     if (resolved) {

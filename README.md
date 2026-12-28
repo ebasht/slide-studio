@@ -63,8 +63,11 @@ npm run build
 - `AUTH_SECRET` — секрет cookie админки
 - `TELEGRAM_STAFF_BOT_TOKEN`, `TELEGRAM_STAFF_CHAT_ID`, `TELEGRAM_STAFF_WEBHOOK_SECRET` — бот сотрудников
 - `TELEGRAM_SCHOOL_API_ID`, `TELEGRAM_SCHOOL_API_HASH`, `TELEGRAM_SCHOOL_SESSION` — аккаунт школы для Telegram ученику
+- `EMAIL_ENABLED`, `EMAIL_PROVIDER` — включение почты и выбор провайдера
+- `POSTBOX_ENDPOINT`, `POSTBOX_REGION`, `POSTBOX_ACCESS_KEY_ID`, `POSTBOX_SECRET_ACCESS_KEY` — Yandex Cloud Postbox
+- `EMAIL_FROM`, `EMAIL_FROM_NAME`, `EMAIL_REPLY_TO`, `EMAIL_ADMIN` — отправитель, ответы и адрес администратора
 
-Уведомления ученику и сотрудникам уходят в Telegram. Если Telegram не настроен, заявка всё равно сохраняется. В карточке заявки видно недоставку, уведомление можно отправить повторно.
+Уведомления ученику уходят на почту и в Telegram. Сотрудникам новая заявка с сайта приходит в Telegram и на `EMAIL_ADMIN`. Если почта или Telegram не настроены, заявка всё равно сохраняется. В карточке заявки видно недоставку, уведомление можно отправить повторно. `EMAIL_ENABLED=false` отключает письма.
 
 ## Telegram-бот сотрудников
 

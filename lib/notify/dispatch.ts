@@ -1,9 +1,14 @@
+import "server-only";
 import { ensureDb } from "@/lib/db";
 import { formatRuPhoneInput, formatTelegramNickInput } from "@/lib/booking/contact-format";
 import { occupyingStatuses } from "@/lib/booking/rules";
 import { studentVisitCount } from "@/lib/booking/students";
 import { formatDayMonth, formatTimeRange, venueLabel } from "@/lib/schedule-format";
+import { absoluteUrl } from "@/lib/site-url";
 import type { BookingSource, BookingStatus, CarMode, Venue } from "@/lib/booking/types";
+import { emailEnabled, isValidEmail, readEmailConfig } from "@/lib/notify/email-config";
+import { createEmailProvider, type EmailMessage } from "@/lib/notify/email-provider";
+import { adminReceivedEmail, studentBookingEmail, type BookingEmailData } from "@/lib/notify/email-templates";
 import { schoolTelegramConfigured, sendSchoolTelegram } from "@/lib/notify/telegram-school";
 import { sendStaffTelegram, staffTelegramConfigured } from "@/lib/notify/telegram-staff";
 import { withNotifyTimeout } from "@/lib/notify/timeout";
@@ -16,19 +21,21 @@ export type NotifyEvent =
   | "car_changed"
   | "cancelled";
 
-export type StudentChannel = "telegram_student";
-export type NotifyChannel = StudentChannel | "telegram_staff" | "email";
+export type StudentChannel = "email" | "telegram_student";
+export type NotifyChannel = StudentChannel | "telegram_staff" | "email_admin";
 export type NotifyStatus = "sent" | "failed" | "skipped";
 
 export type NotifySenders = {
   telegramStudent?: (input: { nick: string; message: string }) => Promise<void>;
   telegramStaff?: (input: { bookingId: number; text: string }) => Promise<void>;
+  email?: (input: EmailMessage) => Promise<{ messageId: string } | void>;
 };
 
 type BookingNotifyRow = {
   id: number;
   status: BookingStatus;
   source: BookingSource;
+  comment: string | null;
   car_mode: CarMode;
   own_make: string | null;
   own_model: string | null;
@@ -58,16 +65,32 @@ const EVENT_SUBJECT: Record<NotifyEvent, string> = {
   cancelled: "Запись отменена",
 };
 
-export function studentChannels(student: { telegramNick: string | null }): StudentChannel[] {
-  if (student.telegramNick?.trim()) {
-    return ["telegram_student"];
+export function studentChannels(student: {
+  email?: string | null;
+  telegramNick: string | null;
+}): StudentChannel[] {
+  const channels: StudentChannel[] = [];
+  if (isValidEmail(student.email)) {
+    channels.push("email");
   }
-  return [];
+  if (student.telegramNick?.trim()) {
+    channels.push("telegram_student");
+  }
+  return channels;
 }
 
 function errorMessage(error: unknown) {
   if (error instanceof Error && error.message) return error.message;
   return String(error);
+}
+
+function safeErrorMessage(error: unknown) {
+  let message = errorMessage(error);
+  for (const secret of [process.env.POSTBOX_SECRET_ACCESS_KEY, process.env.POSTBOX_ACCESS_KEY_ID]) {
+    const value = secret?.trim();
+    if (value) message = message.split(value).join("[redacted]");
+  }
+  return message;
 }
 
 function carLabel(booking: BookingNotifyRow) {
@@ -128,11 +151,32 @@ function staffMessage(booking: BookingNotifyRow) {
   return lines.join("\n");
 }
 
+function bookingEmailData(booking: BookingNotifyRow): BookingEmailData {
+  return {
+    id: booking.id,
+    fullName: booking.full_name,
+    phone: staffPhone(booking.phone),
+    email: booking.email,
+    telegramNick: booking.telegram_nick,
+    comment: booking.comment,
+    carLabel: staffCarLabel(booking),
+    sessionLabel: sessionLabel(booking),
+    occupyingCount: Number(booking.occupying_count) || 0,
+    capacity: booking.capacity,
+    visitCount: booking.visit_count,
+    adminUrl: absoluteUrl(`/admin/bookings?id=${booking.id}`),
+  };
+}
+
+function automatedTestRun() {
+  return Boolean(process.env.NODE_TEST_CONTEXT);
+}
+
 async function loadBooking(bookingId: number) {
   const db = await ensureDb();
   const occupying = occupyingStatuses();
   const result = await db.query<BookingNotifyRow>(
-    `SELECT b.id, b.status, b.source, b.car_mode,
+    `SELECT b.id, b.status, b.source, b.comment, b.car_mode,
             b.own_make, b.own_model, b.own_plate,
             c.name AS fleet_car_name, c.plate AS fleet_car_plate,
             st.id AS student_id, st.full_name, st.phone, st.email, st.telegram_nick,
@@ -159,6 +203,17 @@ async function loadBooking(bookingId: number) {
   };
 }
 
+async function latestLogStatus(bookingId: number, channel: NotifyChannel, event: NotifyEvent) {
+  const db = await ensureDb();
+  const latest = await db.query<{ status: NotifyStatus }>(
+    `SELECT status FROM notification_log
+     WHERE booking_id = $1 AND channel = $2 AND event = $3
+     ORDER BY id DESC LIMIT 1`,
+    [bookingId, channel, event],
+  );
+  return latest.rows[0]?.status ?? null;
+}
+
 async function writeLog(
   bookingId: number,
   channel: NotifyChannel,
@@ -174,6 +229,81 @@ async function writeLog(
   );
 }
 
+async function sendEmail(message: EmailMessage, senders: NotifySenders | undefined) {
+  if (senders?.email) {
+    const result = await senders.email(message);
+    if (result && !result.messageId?.trim()) {
+      throw new Error("Postbox did not return MessageId");
+    }
+    return;
+  }
+  if (automatedTestRun()) {
+    throw new Error("Email sending is disabled in tests");
+  }
+  const provider = createEmailProvider();
+  await provider.send(message);
+}
+
+async function deliverEmail(
+  booking: BookingNotifyRow,
+  event: NotifyEvent,
+  channel: "email" | "email_admin",
+  senders: NotifySenders | undefined,
+) {
+  const explicitlyDisabled = process.env.EMAIL_ENABLED?.trim().toLowerCase() === "false";
+  if (explicitlyDisabled || (!senders?.email && !emailEnabled())) {
+    await writeLog(booking.id, channel, event, "skipped", "Email is disabled");
+    return;
+  }
+  if (!senders?.email && automatedTestRun()) {
+    await writeLog(booking.id, channel, event, "skipped", "Email sending is disabled in tests");
+    return;
+  }
+
+  const config = readEmailConfig();
+  if (channel === "email" && !isValidEmail(booking.email)) {
+    await writeLog(booking.id, channel, event, "skipped", "Student email is invalid");
+    return;
+  }
+  if (channel === "email_admin") {
+    const admin = config.enabled ? config.admin : process.env.EMAIL_ADMIN?.trim() ?? "";
+    if (!isValidEmail(admin)) {
+      await writeLog(booking.id, channel, event, "failed", "EMAIL_ADMIN is not configured");
+      return;
+    }
+  }
+  if (!senders?.email) {
+    if (!config.enabled) {
+      await writeLog(booking.id, channel, event, "skipped", "Email is disabled");
+      return;
+    }
+    if (!config.ready) {
+      await writeLog(booking.id, channel, event, "failed", config.error || "Email is not configured");
+      return;
+    }
+  }
+
+  const data = bookingEmailData(booking);
+  const content = channel === "email_admin" ? adminReceivedEmail(data) : studentBookingEmail(data, event);
+  const to =
+    channel === "email_admin"
+      ? (config.enabled ? config.admin : process.env.EMAIL_ADMIN?.trim() ?? "")
+      : booking.email.trim();
+
+  await withNotifyTimeout(
+    sendEmail(
+      {
+        to,
+        subject: content.subject,
+        text: content.text,
+        html: content.html,
+      },
+      senders,
+    ),
+    channel === "email_admin" ? "Admin email send" : "Student email send",
+  );
+}
+
 async function deliverChannel(
   booking: BookingNotifyRow,
   event: NotifyEvent,
@@ -181,8 +311,13 @@ async function deliverChannel(
   senders: NotifySenders | undefined,
 ) {
   try {
-    if (channel === "email") {
-      return;
+    if (channel === "email" || channel === "email_admin") {
+      const before = await latestLogStatus(booking.id, channel, event);
+      await deliverEmail(booking, event, channel, senders);
+      const after = await latestLogStatus(booking.id, channel, event);
+      if (after && after !== before) {
+        return;
+      }
     } else if (channel === "telegram_student") {
       const nick = booking.telegram_nick?.trim() ?? "";
       if (!nick) {
@@ -211,16 +346,17 @@ async function deliverChannel(
     }
     await writeLog(booking.id, channel, event, "sent");
   } catch (error) {
-    await writeLog(booking.id, channel, event, "failed", errorMessage(error));
+    await writeLog(booking.id, channel, event, "failed", safeErrorMessage(error));
   }
 }
 
 function channelsForEvent(booking: BookingNotifyRow, event: NotifyEvent): NotifyChannel[] {
-  const channels: NotifyChannel[] = studentChannels({
-    telegramNick: booking.telegram_nick,
-  });
+  const channels: NotifyChannel[] = ["email"];
+  if (booking.telegram_nick?.trim()) {
+    channels.push("telegram_student");
+  }
   if (booking.source === "site" && event === "received") {
-    channels.push("telegram_staff");
+    channels.push("telegram_staff", "email_admin");
   }
   return channels;
 }
@@ -265,7 +401,7 @@ export async function retryFailedNotifications(
     );
 
     for (const row of latest.rows) {
-      if (row.status !== "failed" || row.channel === "email") continue;
+      if (row.status !== "failed") continue;
       await deliverChannel(booking, row.event, row.channel, senders);
     }
   } catch {
@@ -300,7 +436,7 @@ export async function listFailedNotifications(bookingIds: number[]): Promise<Map
        WHERE booking_id = ANY($1::int[])
        ORDER BY booking_id, channel, event, id DESC
      ) latest
-     WHERE status = 'failed' AND channel <> 'email'
+     WHERE status = 'failed'
      ORDER BY id ASC`,
     [bookingIds],
   );
