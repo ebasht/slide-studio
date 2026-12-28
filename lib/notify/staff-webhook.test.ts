@@ -343,7 +343,8 @@ test("staff webhook reject asks for a reason and keeps the booking pending", asy
   assert.equal(response.status, 200);
   assert.equal(await bookingStatus(created.bookingId), "pending");
   const asked = lastTelegramCall("sendMessage");
-  assert.match(String(asked?.body.text ?? ""), new RegExp(`причину отказа заявки #${created.bookingId}`));
+  assert.match(String(asked?.body.text ?? ""), new RegExp(`Ответьте на это сообщение и напишите причину отказа заявки #${created.bookingId}`));
+  assert.deepEqual(asked?.body.reply_markup, { force_reply: true });
   assert.equal(lastTelegramCall("editMessageText"), undefined);
 });
 
@@ -425,7 +426,8 @@ test("staff webhook cancel asks for a reason and keeps the booking confirmed", a
   assert.equal(response.status, 200);
   assert.equal(await bookingStatus(created.bookingId), "confirmed");
   const asked = lastTelegramCall("sendMessage");
-  assert.match(String(asked?.body.text ?? ""), new RegExp(`причину отмены заявки #${created.bookingId}`));
+  assert.match(String(asked?.body.text ?? ""), new RegExp(`Ответьте на это сообщение и напишите причину отмены заявки #${created.bookingId}`));
+  assert.deepEqual(asked?.body.reply_markup, { force_reply: true });
   assert.equal(lastTelegramCall("editMessageText"), undefined);
 });
 

@@ -127,14 +127,14 @@ export async function sendStaffChatMessage(input: {
   return telegramBotRequest("sendMessage", {
     chat_id: input.chatId,
     text: input.text,
-    ...(input.forceReply ? { reply_markup: { force_reply: true, selective: true } } : {}),
+    ...(input.forceReply ? { reply_markup: { force_reply: true } } : {}),
   });
 }
 
 export function staffRejectReasonPrompt(bookingId: number) {
-  return `Напишите причину отказа заявки #${bookingId}`;
+  return `Ответьте на это сообщение и напишите причину отказа заявки #${bookingId}`;
 }
 
 export function staffCancelReasonPrompt(bookingId: number) {
-  return `Напишите причину отмены заявки #${bookingId}`;
+  return `Ответьте на это сообщение и напишите причину отмены заявки #${bookingId}`;
 }
