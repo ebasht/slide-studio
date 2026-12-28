@@ -263,7 +263,7 @@ export async function rejectBookingAction(
   const id = readId(formData);
   if (!id) return { error: "Заявка не найдена" };
   const previous = await bookingStatus(id);
-  const result = await rejectBooking(id);
+  const result = await rejectBooking(id, readText(formData, "rejectReason"));
   if (result.error) return { error: result.error };
   if (previous !== "rejected") {
     await notifyBookingEvent(id, "rejected");
@@ -280,7 +280,7 @@ export async function cancelBookingAction(
   const id = readId(formData);
   if (!id) return { error: "Заявка не найдена" };
   const previous = await bookingStatus(id);
-  const result = await cancelBooking(id);
+  const result = await cancelBooking(id, readText(formData, "cancelReason"));
   if (result.error) return { error: result.error };
   if (previous !== "cancelled") {
     await notifyBookingEvent(id, "cancelled");

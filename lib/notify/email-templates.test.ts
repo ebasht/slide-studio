@@ -9,6 +9,8 @@ const booking = {
   email: "ivan@example.com",
   telegramNick: "slide_user",
   comment: "Нужен шлем & перчатки",
+  rejectReason: "Нет мест & нет машины",
+  cancelReason: "Ученик не сможет & приедет позже",
   carLabel: "ВАЗ <2107> & А111АА777",
   sessionLabel: "1 октября · 21:00–23:00 · Дзержинский",
   occupyingCount: 2,
@@ -32,6 +34,22 @@ test("student approved email uses the event subject", () => {
   assert.equal(mail.subject, "Заявка одобрена");
   assert.match(mail.text, /ВАЗ <2107> & А111АА777/);
   assert.doesNotMatch(mail.text, /Дождитесь подтверждения от школы/);
+});
+
+test("student rejected email includes the reject reason", () => {
+  const mail = studentBookingEmail(booking, "rejected");
+  assert.equal(mail.subject, "Заявка отклонена");
+  assert.match(mail.text, /Причина: Нет мест & нет машины/);
+  assert.match(mail.html, /Причина: Нет мест &amp; нет машины/);
+  assert.doesNotMatch(mail.html, /Нет мест & нет машины/);
+});
+
+test("student cancelled email includes the cancel reason", () => {
+  const mail = studentBookingEmail(booking, "cancelled");
+  assert.equal(mail.subject, "Запись отменена");
+  assert.match(mail.text, /Причина: Ученик не сможет & приедет позже/);
+  assert.match(mail.html, /Причина: Ученик не сможет &amp; приедет позже/);
+  assert.doesNotMatch(mail.html, /Ученик не сможет & приедет позже/);
 });
 
 test("admin received email includes booking contacts and admin link", () => {

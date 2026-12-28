@@ -117,7 +117,7 @@ function parseSessionInput(input: SessionInput): SessionInput | { error: string 
   if (timeMinutes(endTime) <= timeMinutes(startTime)) {
     return { error: "Время окончания должно быть позже начала" };
   }
-  if (!Number.isInteger(input.capacity) || input.capacity <= 0) {
+  if (!Number.isInteger(input.capacity) || input.capacity < 0) {
     return { error: "Укажите лимит мест" };
   }
   return {

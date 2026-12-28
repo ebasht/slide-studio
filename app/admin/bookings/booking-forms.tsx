@@ -23,6 +23,15 @@ import type { BookingStatus, CarMode } from "@/lib/booking/types";
 
 const initialState: ActionState = {};
 
+function adminCanBookSession(session: PublicSession) {
+  return !session.isFull || session.capacity === 0;
+}
+
+function adminSeatLabel(session: PublicSession) {
+  if (session.capacity === 0) return "лимит 0";
+  return `свободно ${session.capacity - session.occupyingCount}`;
+}
+
 const STATUS_LABEL: Record<BookingStatus, string> = {
   pending: "На рассмотрении",
   confirmed: "Подтверждена",
@@ -109,6 +118,40 @@ function ActionButton({
   );
 }
 
+function RejectForm({ id }: { id: number }) {
+  const [state, action, pending] = useActionState(rejectBookingAction, initialState);
+  return (
+    <form className="admin-form admin-booking-form admin-booking-form-reject" action={action}>
+      <input type="hidden" name="id" value={id} />
+      <label>
+        Причина отказа
+        <textarea name="rejectReason" required rows={2} />
+      </label>
+      <button className="button admin-danger" type="submit" disabled={pending}>
+        Отклонить
+      </button>
+      {state.error ? <p className="admin-error">{state.error}</p> : null}
+    </form>
+  );
+}
+
+function CancelForm({ id }: { id: number }) {
+  const [state, action, pending] = useActionState(cancelBookingAction, initialState);
+  return (
+    <form className="admin-form admin-booking-form admin-booking-form-cancel" action={action}>
+      <input type="hidden" name="id" value={id} />
+      <label>
+        Причина отмены
+        <textarea name="cancelReason" required rows={2} />
+      </label>
+      <button className="button admin-danger" type="submit" disabled={pending}>
+        Отменить
+      </button>
+      {state.error ? <p className="admin-error">{state.error}</p> : null}
+    </form>
+  );
+}
+
 function TransferForm({
   booking,
   sessions,
@@ -117,7 +160,9 @@ function TransferForm({
   sessions: PublicSession[];
 }) {
   const [state, action, pending] = useActionState(transferBookingAction, initialState);
-  const options = sessions.filter((session) => session.id !== booking.sessionId && !session.isFull);
+  const options = sessions.filter(
+    (session) => session.id !== booking.sessionId && adminCanBookSession(session),
+  );
   if (options.length === 0) {
     return <p className="admin-session-locked">Нет другого открытого занятия со свободным местом.</p>;
   }
@@ -129,7 +174,7 @@ function TransferForm({
         <select name="sessionId" defaultValue={options[0]?.id} required>
           {options.map((session) => (
             <option key={session.id} value={session.id}>
-              {sessionLabel(session)} · свободно {session.capacity - session.occupyingCount}
+              {sessionLabel(session)} · {adminSeatLabel(session)}
             </option>
           ))}
         </select>
@@ -282,6 +327,8 @@ function BookingDetails({
           ) : null}
         </p>
         {booking.comment ? <p>Комментарий: {booking.comment}</p> : null}
+        {booking.rejectReason ? <p>Причина отказа: {booking.rejectReason}</p> : null}
+        {booking.cancelReason ? <p>Причина отмены: {booking.cancelReason}</p> : null}
         <p>Источник: {SOURCE_LABEL[booking.source]}</p>
         {booking.events.length > 0 ? (
           <p>
@@ -315,12 +362,10 @@ function BookingDetails({
         {booking.status === "pending" ? (
           <>
             <ActionButton action={approveBookingAction} id={booking.id} label="Одобрить" />
-            <ActionButton action={rejectBookingAction} id={booking.id} label="Отклонить" danger />
+            <RejectForm id={booking.id} />
           </>
         ) : null}
-        {occupying(booking.status) ? (
-          <ActionButton action={cancelBookingAction} id={booking.id} label="Отменить" danger />
-        ) : null}
+        {occupying(booking.status) ? <CancelForm id={booking.id} /> : null}
       </div>
 
       {occupying(booking.status) ? (
@@ -565,7 +610,7 @@ export function ManualBookingForm({
   defaultCar?: BookingCarDefaults;
   onSuccess?: () => void;
 }) {
-  const openSessions = sessions.filter((session) => !session.isFull);
+  const openSessions = sessions.filter(adminCanBookSession);
   const [state, action, pending] = useActionState(createAdminBookingAction, initialState);
   const [sessionId, setSessionId] = useState(defaultSessionId ?? openSessions[0]?.id ?? 0);
   const selectedSession =
@@ -574,7 +619,8 @@ export function ManualBookingForm({
   const [carMode, setCarMode] = useState<CarMode>(defaultCar?.carMode ?? "own");
   const [fleetCarId, setFleetCarId] = useState(defaultCar?.fleetCarId ?? 0);
   const [cars, setCars] = useState<FleetCar[]>([]);
-  const hold = useSeatHold(sessionId > 0 ? sessionId : null);
+  const skipHold = selectedSession?.capacity === 0;
+  const hold = useSeatHold(skipHold || sessionId <= 0 ? null : sessionId);
   const wasPending = useRef(false);
   const fleetOptions: { id: number; name: string; gearbox: string; plate: string }[] =
     fleetCarId && !cars.some((car) => car.id === fleetCarId)
@@ -608,7 +654,7 @@ export function ManualBookingForm({
   }, [pending, state.error, onSuccess]);
 
   if (openSessions.length === 0) {
-    return <p>Нет открытых занятий со свободным местом.</p>;
+    return <p>Нет открытых занятий, куда можно записать ученика.</p>;
   }
 
   return (
@@ -640,7 +686,7 @@ export function ManualBookingForm({
           >
             {openSessions.map((session) => (
               <option key={session.id} value={session.id}>
-                {sessionLabel(session)} · свободно {session.capacity - session.occupyingCount}
+                {sessionLabel(session)} · {adminSeatLabel(session)}
               </option>
             ))}
           </select>
@@ -710,10 +756,14 @@ export function ManualBookingForm({
         Комментарий
         <input name="comment" />
       </label>
-      <button className="button button-accent" type="submit" disabled={pending || !hold.ready || Boolean(hold.error)}>
+      <button
+        className="button button-accent"
+        type="submit"
+        disabled={pending || (!skipHold && (!hold.ready || Boolean(hold.error)))}
+      >
         Записать
       </button>
-      {hold.error ? <p className="admin-error">{hold.error}</p> : null}
+      {!skipHold && hold.error ? <p className="admin-error">{hold.error}</p> : null}
       {state.error ? <p className="admin-error">{state.error}</p> : null}
     </form>
   );

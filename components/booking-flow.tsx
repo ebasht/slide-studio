@@ -1,8 +1,8 @@
 "use client";
 
 import Image from "next/image";
-import { useActionState, useRef, useState } from "react";
-import { listFreeCarsAction, submitBookingFormAction } from "@/app/booking/actions";
+import { useActionState, useEffect, useRef, useState, type FormEvent } from "react";
+import { ensureBookingClientAction, listFreeCarsAction, submitBookingFormAction } from "@/app/booking/actions";
 import { PhoneInput, TelegramNickInput } from "@/components/contact-inputs";
 import { useSeatHold } from "@/components/seat-hold";
 import { SessionPicker } from "@/components/session-picker";
@@ -55,10 +55,31 @@ export function BookingFlow({
   const [ownCar, setOwnCar] = useState("");
   const [ownPlate, setOwnPlate] = useState("");
   const [comment, setComment] = useState("");
-  const [consent, setConsent] = useState(false);
   const [state, formAction, pending] = useActionState(submitBookingFormAction, initialState);
+  const formStartedAt = useRef(0);
   const carsRequestId = useRef(0);
   const carsSessionId = useRef<number | null>(initialSession?.id ?? null);
+
+  useEffect(() => {
+    void ensureBookingClientAction();
+  }, []);
+
+  useEffect(() => {
+    if (selectedId != null && !pickerOpen && formStartedAt.current === 0) {
+      formStartedAt.current = Date.now();
+    }
+  }, [selectedId, pickerOpen]);
+
+  function markFormStarted() {
+    formStartedAt.current = Date.now();
+  }
+
+  function stampFormStart(event: FormEvent<HTMLFormElement>) {
+    const input = event.currentTarget.elements.namedItem("formStartedAt");
+    if (input instanceof HTMLInputElement && formStartedAt.current > 0) {
+      input.value = String(formStartedAt.current);
+    }
+  }
 
   const selected = selectedId == null ? null : (sessions.find((session) => session.id === selectedId) ?? null);
   const hold = useSeatHold(state.bookingId ? null : (selected?.id ?? null));
@@ -89,6 +110,7 @@ export function BookingFlow({
     if (!session || session.isFull) return;
     setSelectedId(sessionId);
     setPickerOpen(false);
+    markFormStarted();
     setFleetCarId(null);
     await loadCars(sessionId);
   }
@@ -96,6 +118,7 @@ export function BookingFlow({
   function closePicker() {
     if (selectedId == null) return;
     setPickerOpen(false);
+    markFormStarted();
   }
 
   if (state.bookingId) {
@@ -144,11 +167,16 @@ export function BookingFlow({
           className="booking-form"
           action={formAction}
           hidden={pickerOpen}
+          onSubmit={stampFormStart}
           onReset={(event) => event.preventDefault()}
         >
           <input type="hidden" name="sessionId" value={selected.id} />
           <input type="hidden" name="holdToken" value={hold.token} />
           <input type="hidden" name="carMode" value={carMode} />
+          <input type="hidden" name="formStartedAt" defaultValue="" />
+          <div className="booking-hp" aria-hidden="true">
+            <input type="text" name="website" tabIndex={-1} autoComplete="off" defaultValue="" />
+          </div>
           {carMode === "rental" && fleetCarId ? <input type="hidden" name="fleetCarId" value={fleetCarId} /> : null}
 
           <p className="booking-pass-note">
@@ -301,22 +329,6 @@ export function BookingFlow({
               onChange={(event) => setComment(event.target.value)}
             />
           </label>
-
-          <div className="booking-consent-group">
-            <label className="booking-consent">
-              <input
-                type="checkbox"
-                name="consent"
-                required
-                checked={consent}
-                onChange={(event) => setConsent(event.target.checked)}
-              />{" "}
-              <span>Согласен на обработку персональных данных</span>
-            </label>
-            <a className="booking-consent-link" href="/personal-data-consent.pdf" target="_blank" rel="noopener noreferrer">
-              Текст согласия (PDF) <span aria-hidden="true">↗</span>
-            </a>
-          </div>
 
           {hold.error ? (
             <p className="booking-error" role="alert">

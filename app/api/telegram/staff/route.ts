@@ -1,12 +1,25 @@
 import { revalidatePath } from "next/cache";
-import { approveBooking, rejectBooking } from "@/lib/booking/bookings";
+import { approveBooking, cancelBooking, rejectBooking } from "@/lib/booking/bookings";
 import { ensureDb } from "@/lib/db";
 import { notifyBookingEvent } from "@/lib/notify/dispatch";
-import { answerStaffCallback, editStaffBookingMessage } from "@/lib/notify/telegram-staff";
+import {
+  clearStaffRejectPrompt,
+  loadStaffRejectPrompt,
+  saveStaffRejectPrompt,
+  type StaffPromptAction,
+} from "@/lib/notify/staff-reject-prompt";
+import {
+  answerStaffCallback,
+  editStaffBookingMessage,
+  sendStaffChatMessage,
+  staffCancelReasonPrompt,
+  staffRejectReasonPrompt,
+} from "@/lib/notify/telegram-staff";
 
 type CallbackQuery = {
   id?: string;
   data?: string;
+  from?: { id?: string | number };
   message?: {
     message_id?: number;
     text?: string;
@@ -14,12 +27,27 @@ type CallbackQuery = {
   };
 };
 
+type StaffMessage = {
+  text?: string;
+  chat?: { id?: string | number };
+  from?: { id?: string | number };
+};
+
+type StaffDecision = "approved" | "rejected" | "cancelled";
+
 async function bookingStatus(bookingId: number) {
   const db = await ensureDb();
   const result = await db.query<{ status: string }>("SELECT status FROM bookings WHERE id = $1", [
     bookingId,
   ]);
   return result.rows[0]?.status ?? null;
+}
+
+function refreshBookingPaths() {
+  revalidatePath("/");
+  revalidatePath("/schedule");
+  revalidatePath("/booking");
+  revalidatePath("/admin/bookings");
 }
 
 async function answerQuietly(callbackQueryId: string | undefined, text: string) {
@@ -32,24 +60,121 @@ async function answerQuietly(callbackQueryId: string | undefined, text: string) 
 }
 
 async function editDecisionQuietly(
-  callback: CallbackQuery,
+  input: {
+    chatId: string | number;
+    messageId: number;
+    originalText?: string | null;
+  },
   bookingId: number,
-  decision: "approved" | "rejected",
+  decision: StaffDecision,
 ) {
-  const chatId = callback.message?.chat?.id;
-  const messageId = callback.message?.message_id;
-  if (chatId == null || messageId == null) return;
   try {
     await editStaffBookingMessage({
-      chatId,
-      messageId,
+      chatId: input.chatId,
+      messageId: input.messageId,
       bookingId,
       decision,
-      originalText: callback.message?.text,
+      originalText: input.originalText ?? undefined,
     });
   } catch {
     // Message edits must not fail the webhook after the booking mutation.
   }
+}
+
+async function sendQuietly(chatId: string | number, text: string, forceReply = false) {
+  try {
+    await sendStaffChatMessage({ chatId, text, forceReply });
+  } catch {
+    // Staff chat replies must not fail the webhook after the booking mutation.
+  }
+}
+
+function chatMatches(chatId: string | number | undefined, expectedChatId: string) {
+  return chatId != null && String(chatId) === expectedChatId;
+}
+
+function occupying(status: string | null) {
+  return status === "pending" || status === "confirmed";
+}
+
+async function askStaffReason(input: {
+  chatId: string | number;
+  userId: string | number;
+  bookingId: number;
+  staffMessageId: number;
+  staffMessageText: string | null;
+  action: StaffPromptAction;
+}) {
+  await saveStaffRejectPrompt({
+    chatId: String(input.chatId),
+    userId: String(input.userId),
+    bookingId: input.bookingId,
+    staffMessageId: input.staffMessageId,
+    staffMessageText: input.staffMessageText,
+    action: input.action,
+  });
+  await sendStaffChatMessage({
+    chatId: input.chatId,
+    text:
+      input.action === "cancel"
+        ? staffCancelReasonPrompt(input.bookingId)
+        : staffRejectReasonPrompt(input.bookingId),
+    forceReply: true,
+  });
+}
+
+async function handleStaffReasonMessage(message: StaffMessage, expectedChatId: string) {
+  const chatId = message.chat?.id;
+  if (!chatMatches(chatId, expectedChatId)) {
+    return new Response("Forbidden", { status: 403 });
+  }
+
+  const userId = message.from?.id ?? chatId;
+  if (chatId == null || userId == null) {
+    return Response.json({ ok: true });
+  }
+
+  const prompt = await loadStaffRejectPrompt(String(chatId), String(userId));
+  if (!prompt) {
+    return Response.json({ ok: true });
+  }
+
+  const reason = String(message.text ?? "").trim();
+  const emptyError = prompt.action === "cancel" ? "Укажите причину отмены" : "Укажите причину отказа";
+  if (!reason) {
+    await sendQuietly(chatId, emptyError, true);
+    return Response.json({ ok: true });
+  }
+
+  const previous = await bookingStatus(prompt.bookingId);
+  const result =
+    prompt.action === "cancel"
+      ? await cancelBooking(prompt.bookingId, reason)
+      : await rejectBooking(prompt.bookingId, reason);
+  if (result.error) {
+    await sendQuietly(chatId, result.error);
+    if (result.error !== emptyError) {
+      await clearStaffRejectPrompt(String(chatId), String(userId));
+    }
+    return Response.json({ ok: true });
+  }
+
+  const decision: StaffDecision = prompt.action === "cancel" ? "cancelled" : "rejected";
+  await clearStaffRejectPrompt(String(chatId), String(userId));
+  await editDecisionQuietly(
+    {
+      chatId,
+      messageId: prompt.staffMessageId,
+      originalText: prompt.staffMessageText,
+    },
+    prompt.bookingId,
+    decision,
+  );
+  if (previous !== decision) {
+    await notifyBookingEvent(prompt.bookingId, decision);
+  }
+  refreshBookingPaths();
+  return Response.json({ ok: true });
 }
 
 export async function POST(request: Request) {
@@ -59,11 +184,20 @@ export async function POST(request: Request) {
     return new Response("Unauthorized", { status: 401 });
   }
 
-  let update: { callback_query?: CallbackQuery } = {};
+  let update: { callback_query?: CallbackQuery; message?: StaffMessage } = {};
   try {
-    update = (await request.json()) as { callback_query?: CallbackQuery };
+    update = (await request.json()) as { callback_query?: CallbackQuery; message?: StaffMessage };
   } catch {
     return Response.json({ ok: true });
+  }
+
+  const expectedChatId = process.env.TELEGRAM_STAFF_CHAT_ID?.trim();
+  if (!expectedChatId) {
+    return new Response("Forbidden", { status: 403 });
+  }
+
+  if (update.message && !update.callback_query) {
+    return handleStaffReasonMessage(update.message, expectedChatId);
   }
 
   const callback = update.callback_query;
@@ -71,14 +205,13 @@ export async function POST(request: Request) {
     return Response.json({ ok: true });
   }
 
-  const expectedChatId = process.env.TELEGRAM_STAFF_CHAT_ID?.trim();
   const chatId = callback.message?.chat?.id;
-  if (!expectedChatId || chatId == null || String(chatId) !== expectedChatId) {
+  if (!chatMatches(chatId, expectedChatId)) {
     return new Response("Forbidden", { status: 403 });
   }
 
   const data = String(callback.data ?? "");
-  const match = /^(approve|reject):(\d+)$/.exec(data);
+  const match = /^(approve|reject|cancel):(\d+)$/.exec(data);
   let answer = "Неизвестная команда";
 
   if (match) {
@@ -92,30 +225,56 @@ export async function POST(request: Request) {
         answer = result.error;
       } else {
         answer = "Заявка одобрена";
-        await editDecisionQuietly(callback, bookingId, "approved");
+        if (chatId != null && callback.message?.message_id != null) {
+          await editDecisionQuietly(
+            {
+              chatId,
+              messageId: callback.message.message_id,
+              originalText: callback.message.text,
+            },
+            bookingId,
+            "approved",
+          );
+        }
         if (previous !== "confirmed") {
           await notifyBookingEvent(bookingId, "approved");
         }
-        revalidatePath("/");
-        revalidatePath("/schedule");
-        revalidatePath("/booking");
-        revalidatePath("/admin/bookings");
+        refreshBookingPaths();
       }
-    } else {
-      const result = await rejectBooking(bookingId);
-      if (result.error) {
-        answer = result.error;
+    } else if (action === "reject") {
+      if (previous === "rejected") {
+        answer = "Заявка уже отклонена";
+      } else if (previous !== "pending") {
+        answer = "Эту заявку нельзя отклонить";
+      } else if (chatId == null || callback.message?.message_id == null) {
+        answer = "Нельзя отклонить заявку";
       } else {
-        answer = "Заявка отклонена";
-        await editDecisionQuietly(callback, bookingId, "rejected");
-        if (previous !== "rejected") {
-          await notifyBookingEvent(bookingId, "rejected");
-        }
-        revalidatePath("/");
-        revalidatePath("/schedule");
-        revalidatePath("/booking");
-        revalidatePath("/admin/bookings");
+        await askStaffReason({
+          chatId,
+          userId: callback.from?.id ?? chatId,
+          bookingId,
+          staffMessageId: callback.message.message_id,
+          staffMessageText: callback.message.text ?? null,
+          action: "reject",
+        });
+        answer = "Напишите причину отказа";
       }
+    } else if (previous === "cancelled") {
+      answer = "Заявка уже отменена";
+    } else if (!occupying(previous)) {
+      answer = "Эту заявку нельзя отменить";
+    } else if (chatId == null || callback.message?.message_id == null) {
+      answer = "Нельзя отменить заявку";
+    } else {
+      await askStaffReason({
+        chatId,
+        userId: callback.from?.id ?? chatId,
+        bookingId,
+        staffMessageId: callback.message.message_id,
+        staffMessageText: callback.message.text ?? null,
+        action: "cancel",
+      });
+      answer = "Напишите причину отмены";
     }
   }
 

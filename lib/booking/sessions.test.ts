@@ -152,6 +152,33 @@ test("createSession rejects overlapping open sessions on the same venue", async 
   );
 });
 
+test("createSession accepts a capacity of 0", async () => {
+  const date = `${TEST_DATE_PREFIX}05`;
+  const created = await createSession({
+    venue: "dzerzhinsky",
+    date,
+    startTime: "18:00",
+    endTime: "20:00",
+    capacity: 0,
+  });
+  assert.equal(created.error, undefined);
+  const id = await findSessionId(date, "18:00", "20:00");
+  const db = await ensureDb();
+  const row = await db.query<{ capacity: number }>("SELECT capacity FROM sessions WHERE id = $1", [id]);
+  assert.equal(row.rows[0]?.capacity, 0);
+});
+
+test("createSession rejects a negative capacity", async () => {
+  const created = await createSession({
+    venue: "dzerzhinsky",
+    date: `${TEST_DATE_PREFIX}06`,
+    startTime: "18:00",
+    endTime: "20:00",
+    capacity: -1,
+  });
+  assert.equal(created.error, "Укажите лимит мест");
+});
+
 test("updateSession can change capacity when the session has occupying bookings", async () => {
   const date = `${TEST_DATE_PREFIX}02`;
   const created = await createSession({

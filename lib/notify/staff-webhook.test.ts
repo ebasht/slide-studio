@@ -63,6 +63,19 @@ function ownCarInput(sessionId: number) {
 async function cleanupTestRows() {
   const db = await ensureDb();
   await db.query(
+    `DELETE FROM staff_reject_prompts
+     WHERE booking_id IN (
+       SELECT b.id FROM bookings b
+       JOIN sessions s ON s.id = b.session_id
+       WHERE s.date::text LIKE $1
+          OR b.student_id IN (
+            SELECT id FROM students
+            WHERE phone LIKE $2 OR email LIKE $3
+          )
+     )`,
+    [`${TEST_DATE_PREFIX}%`, `${TEST_PHONE_PREFIX}%`, "%@task10hook.test"],
+  );
+  await db.query(
     `DELETE FROM booking_events
      WHERE booking_id IN (
        SELECT b.id FROM bookings b
@@ -145,11 +158,36 @@ function callbackRequest(options: {
       callback_query: {
         id: "cb-1",
         data: options.data,
+        from: { id: 555 },
         message: {
           message_id: 42,
           text: options.text ?? "Новая заявка #1\nИмя: Иван Иванов",
           chat: { id: options.chatId ?? CHAT_ID },
         },
+      },
+    }),
+  });
+}
+
+function messageRequest(options: {
+  secret?: string | null;
+  chatId?: string | number;
+  text: string;
+  userId?: number;
+}) {
+  const headers = new Headers({ "Content-Type": "application/json" });
+  if (options.secret) {
+    headers.set("X-Telegram-Bot-Api-Secret-Token", options.secret);
+  }
+  return new Request("http://localhost/api/telegram/staff", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      message: {
+        message_id: 78,
+        text: options.text,
+        chat: { id: options.chatId ?? CHAT_ID },
+        from: { id: options.userId ?? 555 },
       },
     }),
   });
@@ -165,6 +203,24 @@ async function bookingStatus(bookingId: number) {
     bookingId,
   ]);
   return result.rows[0]?.status;
+}
+
+async function bookingRejectReason(bookingId: number) {
+  const db = await ensureDb();
+  const result = await db.query<{ reject_reason: string | null }>(
+    "SELECT reject_reason FROM bookings WHERE id = $1",
+    [bookingId],
+  );
+  return result.rows[0]?.reject_reason ?? null;
+}
+
+async function bookingCancelReason(bookingId: number) {
+  const db = await ensureDb();
+  const result = await db.query<{ cancel_reason: string | null }>(
+    "SELECT cancel_reason FROM bookings WHERE id = $1",
+    [bookingId],
+  );
+  return result.rows[0]?.cancel_reason ?? null;
 }
 
 async function approvedLogCount(bookingId: number) {
@@ -200,7 +256,7 @@ before(async () => {
       const method = url.split("/").pop() ?? "";
       const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
       telegramCalls.push({ method, body });
-      return new Response(JSON.stringify({ ok: true, result: true }), {
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 77 } }), {
         status: 200,
         headers: { "Content-Type": "application/json" },
       });
@@ -264,9 +320,13 @@ test("staff webhook approves a pending booking", async () => {
     JSON.stringify(edited?.body.reply_markup ?? {}).includes("Одобрить"),
     false,
   );
+  assert.equal(
+    JSON.stringify(edited?.body.reply_markup ?? {}).includes("Отменить"),
+    true,
+  );
 });
 
-test("staff webhook reject sets rejected", async () => {
+test("staff webhook reject asks for a reason and keeps the booking pending", async () => {
   telegramCalls.length = 0;
   const sessionId = await createTestSession(`${TEST_DATE_PREFIX}02`);
   const created = await createSiteBooking(ownCarInput(sessionId));
@@ -281,13 +341,153 @@ test("staff webhook reject sets rejected", async () => {
     }),
   );
   assert.equal(response.status, 200);
+  assert.equal(await bookingStatus(created.bookingId), "pending");
+  const asked = lastTelegramCall("sendMessage");
+  assert.match(String(asked?.body.text ?? ""), new RegExp(`причину отказа заявки #${created.bookingId}`));
+  assert.equal(lastTelegramCall("editMessageText"), undefined);
+});
+
+test("staff webhook reject reason message rejects the booking", async () => {
+  telegramCalls.length = 0;
+  const sessionId = await createTestSession(`${TEST_DATE_PREFIX}04`);
+  const created = await createSiteBooking(ownCarInput(sessionId));
+  assert.equal("bookingId" in created, true);
+  if (!("bookingId" in created)) return;
+
+  const asked = await POST(
+    callbackRequest({
+      secret: SECRET,
+      data: `reject:${created.bookingId}`,
+      text: `Новая заявка #${created.bookingId}\nИмя: Иван Иванов`,
+    }),
+  );
+  assert.equal(asked.status, 200);
+
+  telegramCalls.length = 0;
+  const response = await POST(
+    messageRequest({
+      secret: SECRET,
+      text: "Нет свободной машины",
+    }),
+  );
+  assert.equal(response.status, 200);
   assert.equal(await bookingStatus(created.bookingId), "rejected");
+  assert.equal(await bookingRejectReason(created.bookingId), "Нет свободной машины");
   const edited = lastTelegramCall("editMessageText");
+  assert.equal(edited?.body.message_id, 42);
   assert.match(String(edited?.body.text ?? ""), new RegExp(`Заявка #${created.bookingId} отклонена`));
   assert.equal(
     JSON.stringify(edited?.body.reply_markup ?? {}).includes("Отклонить"),
     false,
   );
+});
+
+test("staff webhook empty reject reason keeps the booking pending", async () => {
+  telegramCalls.length = 0;
+  const sessionId = await createTestSession(`${TEST_DATE_PREFIX}05`);
+  const created = await createSiteBooking(ownCarInput(sessionId));
+  assert.equal("bookingId" in created, true);
+  if (!("bookingId" in created)) return;
+
+  await POST(
+    callbackRequest({
+      secret: SECRET,
+      data: `reject:${created.bookingId}`,
+      text: `Новая заявка #${created.bookingId}\nИмя: Иван Иванов`,
+    }),
+  );
+
+  const response = await POST(
+    messageRequest({
+      secret: SECRET,
+      text: "   ",
+    }),
+  );
+  assert.equal(response.status, 200);
+  assert.equal(await bookingStatus(created.bookingId), "pending");
+  assert.equal(await bookingRejectReason(created.bookingId), null);
+});
+
+test("staff webhook cancel asks for a reason and keeps the booking confirmed", async () => {
+  telegramCalls.length = 0;
+  const sessionId = await createTestSession(`${TEST_DATE_PREFIX}06`);
+  const created = await createAdminBooking(ownCarInput(sessionId));
+  assert.equal("bookingId" in created, true);
+  if (!("bookingId" in created)) return;
+
+  const response = await POST(
+    callbackRequest({
+      secret: SECRET,
+      data: `cancel:${created.bookingId}`,
+      text: `Заявка #${created.bookingId} одобрена\nИмя: Иван Иванов`,
+    }),
+  );
+  assert.equal(response.status, 200);
+  assert.equal(await bookingStatus(created.bookingId), "confirmed");
+  const asked = lastTelegramCall("sendMessage");
+  assert.match(String(asked?.body.text ?? ""), new RegExp(`причину отмены заявки #${created.bookingId}`));
+  assert.equal(lastTelegramCall("editMessageText"), undefined);
+});
+
+test("staff webhook cancel reason message cancels the booking", async () => {
+  telegramCalls.length = 0;
+  const sessionId = await createTestSession(`${TEST_DATE_PREFIX}07`);
+  const created = await createAdminBooking(ownCarInput(sessionId));
+  assert.equal("bookingId" in created, true);
+  if (!("bookingId" in created)) return;
+
+  const asked = await POST(
+    callbackRequest({
+      secret: SECRET,
+      data: `cancel:${created.bookingId}`,
+      text: `Заявка #${created.bookingId} одобрена\nИмя: Иван Иванов`,
+    }),
+  );
+  assert.equal(asked.status, 200);
+
+  telegramCalls.length = 0;
+  const response = await POST(
+    messageRequest({
+      secret: SECRET,
+      text: "Ученик не сможет приехать",
+    }),
+  );
+  assert.equal(response.status, 200);
+  assert.equal(await bookingStatus(created.bookingId), "cancelled");
+  assert.equal(await bookingCancelReason(created.bookingId), "Ученик не сможет приехать");
+  const edited = lastTelegramCall("editMessageText");
+  assert.equal(edited?.body.message_id, 42);
+  assert.match(String(edited?.body.text ?? ""), new RegExp(`Заявка #${created.bookingId} отменена`));
+  assert.equal(
+    JSON.stringify(edited?.body.reply_markup ?? {}).includes("Отменить"),
+    false,
+  );
+});
+
+test("staff webhook empty cancel reason keeps the booking confirmed", async () => {
+  telegramCalls.length = 0;
+  const sessionId = await createTestSession(`${TEST_DATE_PREFIX}08`);
+  const created = await createAdminBooking(ownCarInput(sessionId));
+  assert.equal("bookingId" in created, true);
+  if (!("bookingId" in created)) return;
+
+  await POST(
+    callbackRequest({
+      secret: SECRET,
+      data: `cancel:${created.bookingId}`,
+      text: `Заявка #${created.bookingId} одобрена\nИмя: Иван Иванов`,
+    }),
+  );
+
+  const response = await POST(
+    messageRequest({
+      secret: SECRET,
+      text: "   ",
+    }),
+  );
+  assert.equal(response.status, 200);
+  assert.equal(await bookingStatus(created.bookingId), "confirmed");
+  assert.equal(await bookingCancelReason(created.bookingId), null);
 });
 
 test("staff webhook does not notify again when approve is a no-op", async () => {

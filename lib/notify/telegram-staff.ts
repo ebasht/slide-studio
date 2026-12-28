@@ -27,10 +27,15 @@ async function telegramBotRequest(method: string, body: Record<string, unknown>)
     }),
     `Telegram ${method}`,
   );
-  const payload = (await response.json()) as { ok?: boolean; description?: string };
+  const payload = (await response.json()) as {
+    ok?: boolean;
+    description?: string;
+    result?: { message_id?: number };
+  };
   if (!payload.ok) {
     throw new Error(payload.description || `Telegram ${method} failed`);
   }
+  return payload.result;
 }
 
 function staffBookingUrl(bookingId: number) {
@@ -44,12 +49,21 @@ function staffPendingKeyboard(bookingId: number) {
         { text: "Одобрить", callback_data: `approve:${bookingId}` },
         { text: "Отклонить", callback_data: `reject:${bookingId}` },
       ],
+      [{ text: "Отменить", callback_data: `cancel:${bookingId}` }],
       [{ text: "Открыть заявку", url: staffBookingUrl(bookingId) }],
     ],
   };
 }
 
-function staffResolvedKeyboard(bookingId: number) {
+function staffResolvedKeyboard(bookingId: number, decision: "approved" | "rejected" | "cancelled") {
+  if (decision === "approved") {
+    return {
+      inline_keyboard: [
+        [{ text: "Отменить", callback_data: `cancel:${bookingId}` }],
+        [{ text: "Открыть заявку", url: staffBookingUrl(bookingId) }],
+      ],
+    };
+  }
   return {
     inline_keyboard: [[{ text: "Открыть заявку", url: staffBookingUrl(bookingId) }]],
   };
@@ -57,11 +71,15 @@ function staffResolvedKeyboard(bookingId: number) {
 
 export function staffDecisionText(
   bookingId: number,
-  decision: "approved" | "rejected",
+  decision: "approved" | "rejected" | "cancelled",
   originalText?: string,
 ) {
   const title =
-    decision === "approved" ? `Заявка #${bookingId} одобрена` : `Заявка #${bookingId} отклонена`;
+    decision === "approved"
+      ? `Заявка #${bookingId} одобрена`
+      : decision === "cancelled"
+        ? `Заявка #${bookingId} отменена`
+        : `Заявка #${bookingId} отклонена`;
   const details = originalText?.split("\n").slice(1).join("\n").trim();
   return details ? `${title}\n${details}` : title;
 }
@@ -83,14 +101,14 @@ export async function editStaffBookingMessage(input: {
   chatId: string | number;
   messageId: number;
   bookingId: number;
-  decision: "approved" | "rejected";
+  decision: "approved" | "rejected" | "cancelled";
   originalText?: string;
 }) {
   await telegramBotRequest("editMessageText", {
     chat_id: input.chatId,
     message_id: input.messageId,
     text: staffDecisionText(input.bookingId, input.decision, input.originalText),
-    reply_markup: staffResolvedKeyboard(input.bookingId),
+    reply_markup: staffResolvedKeyboard(input.bookingId, input.decision),
   });
 }
 
@@ -99,4 +117,24 @@ export async function answerStaffCallback(callbackQueryId: string, text?: string
     callback_query_id: callbackQueryId,
     ...(text ? { text } : {}),
   });
+}
+
+export async function sendStaffChatMessage(input: {
+  chatId: string | number;
+  text: string;
+  forceReply?: boolean;
+}) {
+  return telegramBotRequest("sendMessage", {
+    chat_id: input.chatId,
+    text: input.text,
+    ...(input.forceReply ? { reply_markup: { force_reply: true, selective: true } } : {}),
+  });
+}
+
+export function staffRejectReasonPrompt(bookingId: number) {
+  return `Напишите причину отказа заявки #${bookingId}`;
+}
+
+export function staffCancelReasonPrompt(bookingId: number) {
+  return `Напишите причину отмены заявки #${bookingId}`;
 }

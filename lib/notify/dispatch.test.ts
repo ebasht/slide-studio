@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { ensureDb } from "@/lib/db";
-import { createAdminBooking, createSiteBooking } from "@/lib/booking/bookings";
+import { cancelBooking, createAdminBooking, createSiteBooking, rejectBooking } from "@/lib/booking/bookings";
 import { createSession } from "@/lib/booking/sessions";
 import {
   listFailedNotifications,
@@ -148,13 +148,14 @@ async function createTestSession(date: string, capacity = 3) {
 }
 
 type FakeLog = {
-  students: { nick: string; message: string }[];
+  students: { nick: string; phone: string; message: string }[];
   staff: { bookingId: number; text: string }[];
   emails: { to: string; subject: string; text: string; html: string }[];
 };
 
 function fakeSenders(options?: {
   failStudent?: boolean;
+  studentNotFound?: boolean;
   failStaff?: boolean;
   failEmail?: boolean;
 }): { senders: NotifySenders; log: FakeLog } {
@@ -163,6 +164,7 @@ function fakeSenders(options?: {
     log,
     senders: {
       telegramStudent: async (input) => {
+        if (options?.studentNotFound) throw new Error("Student Telegram not found");
         if (options?.failStudent) throw new Error("school telegram down");
         log.students.push(input);
       },
@@ -217,13 +219,19 @@ after(async () => {
   }
 });
 
-test("student channels include email for a valid address and telegram when a nick is present", () => {
-  assert.deepEqual(studentChannels({ email: "ivan@example.com", telegramNick: null }), ["email"]);
-  assert.deepEqual(studentChannels({ email: "ivan@example.com", telegramNick: "slide_user" }), [
+test("student channels include email for a valid address and telegram when a nick or phone is present", () => {
+  assert.deepEqual(studentChannels({ email: "ivan@example.com", telegramNick: null, phone: null }), [
     "email",
-    "telegram_student",
   ]);
-  assert.deepEqual(studentChannels({ email: "not-an-email", telegramNick: "slide_user" }), [
+  assert.deepEqual(
+    studentChannels({ email: "ivan@example.com", telegramNick: null, phone: "+79001234567" }),
+    ["email", "telegram_student"],
+  );
+  assert.deepEqual(
+    studentChannels({ email: "ivan@example.com", telegramNick: "slide_user", phone: "+79001234567" }),
+    ["email", "telegram_student"],
+  );
+  assert.deepEqual(studentChannels({ email: "not-an-email", telegramNick: "slide_user", phone: null }), [
     "telegram_student",
   ]);
 });
@@ -241,6 +249,7 @@ test("notifyBookingEvent sends student telegram, plus staff for site received", 
   assert.equal(log.staff.length, 1);
   assert.equal(log.emails.length, 2);
   assert.equal(log.students[0]?.nick, "slide_user");
+  assert.equal(Boolean(log.students[0]?.phone), true);
   assert.equal(log.emails.some((mail) => mail.subject === "Заявка принята"), true);
   assert.equal(log.emails.some((mail) => mail.subject.startsWith("Новая заявка #")), true);
   assert.match(log.staff[0]?.text ?? "", new RegExp(`#${created.bookingId}`));
@@ -311,7 +320,7 @@ test("staff message shows rental car name", async () => {
   assert.match(log.staff[0]?.text ?? "", /TG: @slide_user/);
 });
 
-test("notifyBookingEvent skips student telegram without a nick", async () => {
+test("notifyBookingEvent still tries student telegram by phone when the nick is missing", async () => {
   const sessionId = await createTestSession(`${TEST_DATE_PREFIX}02`);
   const created = await createSiteBooking(ownCarInput(sessionId, "slide_user"));
   assert.equal("bookingId" in created, true);
@@ -327,13 +336,37 @@ test("notifyBookingEvent skips student telegram without a nick", async () => {
   const { senders, log } = fakeSenders();
   await notifyBookingEvent(created.bookingId, "received", senders);
 
-  assert.equal(log.students.length, 0);
+  assert.equal(log.students.length, 1);
+  assert.equal(log.students[0]?.nick, "");
+  assert.equal(Boolean(log.students[0]?.phone), true);
   assert.equal(log.staff.length, 1);
   assert.equal(log.emails.length, 2);
   const rows = await notificationRows(created.bookingId);
   assert.equal(
-    rows.some((row) => row.channel === "telegram_student"),
-    false,
+    rows.some((row) => row.channel === "telegram_student" && row.status === "sent"),
+    true,
+  );
+});
+
+test("notifyBookingEvent sends only email when the student is not found in telegram", async () => {
+  const sessionId = await createTestSession(`${TEST_DATE_PREFIX}20`);
+  const created = await createSiteBooking(ownCarInput(sessionId, "missing_nick"));
+  assert.equal("bookingId" in created, true);
+  if (!("bookingId" in created)) return;
+
+  const { senders, log } = fakeSenders({ studentNotFound: true });
+  await notifyBookingEvent(created.bookingId, "received", senders);
+
+  assert.equal(log.students.length, 0);
+  assert.equal(log.emails.some((mail) => mail.subject === "Заявка принята"), true);
+  const rows = await notificationRows(created.bookingId);
+  assert.equal(
+    rows.some((row) => row.channel === "telegram_student" && row.status === "skipped"),
+    true,
+  );
+  assert.equal(
+    rows.some((row) => row.channel === "email" && row.event === "received" && row.status === "sent"),
+    true,
   );
 });
 
@@ -572,6 +605,40 @@ test("disabled email is skipped and does not call the provider", async () => {
     rows.filter((row) => row.channel === "email" || row.channel === "email_admin").every((row) => row.status === "skipped"),
     true,
   );
+});
+
+test("rejected student email and telegram include the reject reason", async () => {
+  const sessionId = await createTestSession(`${TEST_DATE_PREFIX}18`);
+  const created = await createSiteBooking(ownCarInput(sessionId));
+  assert.equal("bookingId" in created, true);
+  if (!("bookingId" in created)) return;
+
+  const rejected = await rejectBooking(created.bookingId, "Нет свободной машины");
+  assert.equal("error" in rejected, false);
+
+  const notify = fakeSenders();
+  await notifyBookingEvent(created.bookingId, "rejected", notify.senders);
+  assert.equal(notify.log.emails.length, 1);
+  assert.match(notify.log.emails[0]?.text ?? "", /Причина: Нет свободной машины/);
+  assert.equal(notify.log.students.length, 1);
+  assert.match(notify.log.students[0]?.message ?? "", /Причина: Нет свободной машины/);
+});
+
+test("cancelled student email and telegram include the cancel reason", async () => {
+  const sessionId = await createTestSession(`${TEST_DATE_PREFIX}19`);
+  const created = await createAdminBooking(ownCarInput(sessionId));
+  assert.equal("bookingId" in created, true);
+  if (!("bookingId" in created)) return;
+
+  const cancelled = await cancelBooking(created.bookingId, "Ученик не сможет приехать");
+  assert.equal("error" in cancelled, false);
+
+  const notify = fakeSenders();
+  await notifyBookingEvent(created.bookingId, "cancelled", notify.senders);
+  assert.equal(notify.log.emails.length, 1);
+  assert.match(notify.log.emails[0]?.text ?? "", /Причина: Ученик не сможет приехать/);
+  assert.equal(notify.log.students.length, 1);
+  assert.match(notify.log.students[0]?.message ?? "", /Причина: Ученик не сможет приехать/);
 });
 
 test("student email is sent for approval, rejection, transfer, car change and cancel", async () => {

@@ -8,6 +8,8 @@ function booking(partial: Partial<AdminBooking> & Pick<AdminBooking, "fullName" 
     id: 1,
     source: "site",
     comment: null,
+    rejectReason: null,
+    cancelReason: null,
     ownMake: null,
     ownModel: null,
     ownPlate: null,

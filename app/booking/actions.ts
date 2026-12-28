@@ -4,18 +4,18 @@ import { revalidatePath } from "next/cache";
 import { createSiteBooking } from "@/lib/booking/bookings";
 import { listFreeCarsForSession, type FleetCar } from "@/lib/booking/fleet";
 import { holdSeat, releaseSeatHold, type SeatHoldResult } from "@/lib/booking/holds";
+import {
+  beginPublicBookingSubmit,
+  consumePublicHoldAttempt,
+  finishPublicBookingSubmit,
+  inspectPublicBookingForm,
+  readPublicBookingClient,
+} from "@/lib/booking/rate-limit";
 import { listOpenPublicSessions, type BookingSessionOption } from "@/lib/booking/sessions";
 import { notifyBookingEvent } from "@/lib/notify/dispatch";
 
 function readText(formData: FormData, key: string) {
   return String(formData.get(key) ?? "").trim();
-}
-
-function readConsent(formData: FormData) {
-  const value = formData.get("consent");
-  if (value == null) return false;
-  const normalized = String(value).trim().toLowerCase();
-  return normalized === "on" || normalized === "true" || normalized === "1" || normalized === "yes";
 }
 
 function readOptionalId(formData: FormData, key: string) {
@@ -25,12 +25,19 @@ function readOptionalId(formData: FormData, key: string) {
   return Number.isInteger(id) ? id : null;
 }
 
+export async function ensureBookingClientAction() {
+  await readPublicBookingClient();
+}
+
 export async function submitBookingAction(
   formData: FormData,
 ): Promise<{ error?: string; bookingId?: number }> {
-  if (!readConsent(formData)) {
-    return { error: "Нужно согласие на обработку персональных данных" };
-  }
+  const client = await readPublicBookingClient();
+  const limited = await beginPublicBookingSubmit(client);
+  if (limited.error) return { error: limited.error };
+
+  const hidden = inspectPublicBookingForm(formData);
+  if (hidden.error) return { error: hidden.error };
 
   const sessionId = Number(readText(formData, "sessionId") || readText(formData, "session"));
   const fleetCarId = readOptionalId(formData, "fleetCarId");
@@ -54,6 +61,7 @@ export async function submitBookingAction(
     return { error: result.error };
   }
 
+  await finishPublicBookingSubmit(client);
   await notifyBookingEvent(result.bookingId, "received");
   revalidatePath("/");
   revalidatePath("/schedule");
@@ -73,6 +81,10 @@ export async function listFreeCarsAction(sessionId: number): Promise<FleetCar[]>
 }
 
 export async function holdSeatAction(sessionId: number, token: string): Promise<SeatHoldResult> {
+  const client = await readPublicBookingClient();
+  const limited = await consumePublicHoldAttempt(client);
+  if (limited.error) return { error: limited.error };
+
   const result = await holdSeat(sessionId, token);
   if (!("error" in result)) {
     revalidatePath("/");

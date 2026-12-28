@@ -15,6 +15,8 @@ export type BookingEmailData = {
   email: string;
   telegramNick: string | null;
   comment: string | null;
+  rejectReason: string | null;
+  cancelReason: string | null;
   carLabel: string;
   sessionLabel: string;
   occupyingCount: number;
@@ -59,6 +61,12 @@ export function studentBookingEmail(booking: BookingEmailData, event: BookingEma
   ];
   if (event === "received") {
     lines.push("Дождитесь подтверждения от школы.");
+  }
+  if (event === "rejected" && booking.rejectReason?.trim()) {
+    lines.push(`Причина: ${booking.rejectReason.trim()}`);
+  }
+  if (event === "cancelled" && booking.cancelReason?.trim()) {
+    lines.push(`Причина: ${booking.cancelReason.trim()}`);
   }
   return {
     subject: EVENT_SUBJECT[event],

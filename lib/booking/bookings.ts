@@ -231,7 +231,8 @@ async function createBooking(
       [session.id, occupying],
     );
     const heldSeats = await countActiveHolds(client, session.id, input.holdToken);
-    if (remainingSeats(session.capacity, occupyingBookings.rows) <= heldSeats) {
+    const adminUnlimited = write.source === "admin" && session.capacity === 0;
+    if (!adminUnlimited && remainingSeats(session.capacity, occupyingBookings.rows) <= heldSeats) {
       await client.query("ROLLBACK");
       return { error: SESSION_FULL_ERROR };
     }
@@ -353,6 +354,8 @@ export type AdminBooking = {
   status: BookingStatus;
   source: BookingSource;
   comment: string | null;
+  rejectReason: string | null;
+  cancelReason: string | null;
   carMode: CarMode;
   ownMake: string | null;
   ownModel: string | null;
@@ -378,7 +381,9 @@ export type AdminBooking = {
 const BOOKING_MISSING_ERROR = "Заявка не найдена";
 const APPROVE_ERROR = "Эту заявку нельзя одобрить";
 const REJECT_ERROR = "Эту заявку нельзя отклонить";
+const REJECT_REASON_ERROR = "Укажите причину отказа";
 const CANCEL_ERROR = "Эту заявку нельзя отменить";
+const CANCEL_REASON_ERROR = "Укажите причину отмены";
 const TRANSFER_ERROR = "Эту заявку нельзя перенести";
 const CAR_CHANGE_ERROR = "Машину можно сменить только у активной заявки";
 const PHONE_TAKEN_ERROR = "Этот телефон уже занят";
@@ -531,9 +536,11 @@ export async function approveBooking(id: number): Promise<BookingMutationResult>
   }
 }
 
-export async function rejectBooking(id: number): Promise<BookingMutationResult> {
+export async function rejectBooking(id: number, reason: string): Promise<BookingMutationResult> {
   const bookingId = parseBookingId(id);
   if (!bookingId) return { error: BOOKING_MISSING_ERROR };
+  const rejectReason = reason.trim();
+  if (!rejectReason) return { error: REJECT_REASON_ERROR };
 
   const db = await ensureDb();
   const client = await db.connect();
@@ -552,8 +559,11 @@ export async function rejectBooking(id: number): Promise<BookingMutationResult> 
       await client.query("ROLLBACK");
       return { error: REJECT_ERROR };
     }
-    await client.query("UPDATE bookings SET status = 'rejected' WHERE id = $1", [bookingId]);
-    await writeEvent(client, bookingId, "rejected");
+    await client.query("UPDATE bookings SET status = 'rejected', reject_reason = $2 WHERE id = $1", [
+      bookingId,
+      rejectReason,
+    ]);
+    await writeEvent(client, bookingId, "rejected", rejectReason);
     await client.query("COMMIT");
     return { bookingId };
   } catch (error) {
@@ -564,9 +574,11 @@ export async function rejectBooking(id: number): Promise<BookingMutationResult> 
   }
 }
 
-export async function cancelBooking(id: number): Promise<BookingMutationResult> {
+export async function cancelBooking(id: number, reason: string): Promise<BookingMutationResult> {
   const bookingId = parseBookingId(id);
   if (!bookingId) return { error: BOOKING_MISSING_ERROR };
+  const cancelReason = reason.trim();
+  if (!cancelReason) return { error: CANCEL_REASON_ERROR };
 
   const db = await ensureDb();
   const client = await db.connect();
@@ -585,8 +597,11 @@ export async function cancelBooking(id: number): Promise<BookingMutationResult> 
       await client.query("ROLLBACK");
       return { error: CANCEL_ERROR };
     }
-    await client.query("UPDATE bookings SET status = 'cancelled' WHERE id = $1", [bookingId]);
-    await writeEvent(client, bookingId, "cancelled");
+    await client.query("UPDATE bookings SET status = 'cancelled', cancel_reason = $2 WHERE id = $1", [
+      bookingId,
+      cancelReason,
+    ]);
+    await writeEvent(client, bookingId, "cancelled", cancelReason);
     await client.query("COMMIT");
     return { bookingId };
   } catch (error) {
@@ -651,7 +666,7 @@ export async function transferBooking(id: number, sessionId: number): Promise<Bo
         [target.id, occupying],
       );
       const heldSeats = await countActiveHolds(client, target.id);
-      if (remainingSeats(target.capacity, occupyingBookings.rows) <= heldSeats) {
+      if (target.capacity !== 0 && remainingSeats(target.capacity, occupyingBookings.rows) <= heldSeats) {
         await client.query("ROLLBACK");
         return { error: SESSION_FULL_ERROR };
       }
@@ -834,6 +849,8 @@ export async function listBookings(filters: BookingListFilters = {}): Promise<Ad
     status: BookingStatus;
     source: BookingSource;
     comment: string | null;
+    reject_reason: string | null;
+    cancel_reason: string | null;
     car_mode: CarMode;
     own_make: string | null;
     own_model: string | null;
@@ -853,7 +870,7 @@ export async function listBookings(filters: BookingListFilters = {}): Promise<Ad
     end_time: string;
     session_status: SessionStatus;
   }>(
-    `SELECT b.id, b.status, b.source, b.comment, b.car_mode,
+    `SELECT b.id, b.status, b.source, b.comment, b.reject_reason, b.cancel_reason, b.car_mode,
             b.own_make, b.own_model, b.own_plate, b.fleet_car_id,
             c.name AS fleet_car_name, c.plate AS fleet_car_plate,
             st.id AS student_id, st.full_name, st.phone, st.email, st.telegram_nick,
@@ -913,6 +930,8 @@ export async function listBookings(filters: BookingListFilters = {}): Promise<Ad
     status: row.status,
     source: row.source,
     comment: row.comment,
+    rejectReason: row.reject_reason,
+    cancelReason: row.cancel_reason,
     carMode: row.car_mode,
     ownMake: row.own_make,
     ownModel: row.own_model,

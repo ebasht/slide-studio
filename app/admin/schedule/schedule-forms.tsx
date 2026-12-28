@@ -177,7 +177,7 @@ export function CreateSessionForm({
         <input
           type="number"
           name="capacity"
-          min={1}
+          min={0}
           value={capacity}
           onChange={(event) => setCapacity(Number(event.target.value))}
           required
@@ -263,7 +263,7 @@ export function SessionRow({
           </label>
           <label>
             Лимит мест
-            <input type="number" name="capacity" min={1} defaultValue={item.capacity} required />
+            <input type="number" name="capacity" min={0} defaultValue={item.capacity} required />
           </label>
           <button className="button button-outline" type="submit" disabled={pending}>
             Сохранить
@@ -284,7 +284,7 @@ export function SessionRow({
             <input
               type="number"
               name="capacity"
-              min={Math.max(1, item.occupyingCount)}
+              min={item.occupyingCount}
               defaultValue={item.capacity}
               required
             />
@@ -315,7 +315,7 @@ export function SessionRow({
         )}
       </div>
 
-      {!cancelled && !item.ended && item.remainingSeats > 0 ? (
+      {!cancelled && !item.ended && (item.remainingSeats > 0 || item.capacity === 0) ? (
         <p>
           <button className="button button-outline" type="button" onClick={() => setBookingOpen(true)}>
             Записать ученика

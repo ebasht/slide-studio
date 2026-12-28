@@ -298,6 +298,12 @@
   align-items: end;
 }
 
+.admin-booking-form-reject,
+.admin-booking-form-cancel {
+  flex: 1 1 100%;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
 .admin-booking-form-transfer {
   grid-template-columns: minmax(0, 1fr) auto;
 }
@@ -436,6 +442,8 @@
     align-items: stretch;
   }
 
+  .admin-booking-form-reject,
+  .admin-booking-form-cancel,
   .admin-booking-form-transfer,
   .admin-booking-form-car,
   .admin-booking-form-own,

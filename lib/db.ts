@@ -57,6 +57,29 @@ async function seedFleetOnce(db: Pool) {
 }
 
 const NOTIFICATION_CHANNEL_LOCK = 87236401;
+const BOOKING_SCHEMA_LOCK = 87236402;
+
+async function migrateBookingSchema(db: Pool) {
+  const client = await db.connect();
+  try {
+    await client.query("SELECT pg_advisory_lock($1)", [BOOKING_SCHEMA_LOCK]);
+    await client.query(BOOKING_SCHEMA_SQL);
+    await client.query(`ALTER TABLE fleet_cars ADD COLUMN IF NOT EXISTS plate TEXT NOT NULL DEFAULT ''`);
+    await client.query(`ALTER TABLE bookings ADD COLUMN IF NOT EXISTS reject_reason TEXT`);
+    await client.query(`ALTER TABLE bookings ADD COLUMN IF NOT EXISTS cancel_reason TEXT`);
+    await client.query(
+      `ALTER TABLE staff_reject_prompts ADD COLUMN IF NOT EXISTS action TEXT NOT NULL DEFAULT 'reject'`,
+    );
+    await client.query(`ALTER TABLE sessions DROP CONSTRAINT IF EXISTS sessions_capacity_check`);
+    await client.query(`ALTER TABLE sessions ADD CONSTRAINT sessions_capacity_check CHECK (capacity >= 0)`);
+  } finally {
+    try {
+      await client.query("SELECT pg_advisory_unlock($1)", [BOOKING_SCHEMA_LOCK]);
+    } finally {
+      client.release();
+    }
+  }
+}
 
 async function migrateNotificationLogChannels(db: Pool) {
   const client = await db.connect();
@@ -114,8 +137,7 @@ async function initDb() {
     `ALTER TABLE winter_dates ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT '${DEFAULT_WINTER_DESCRIPTION}'`,
   );
 
-  await db.query(BOOKING_SCHEMA_SQL);
-  await db.query(`ALTER TABLE fleet_cars ADD COLUMN IF NOT EXISTS plate TEXT NOT NULL DEFAULT ''`);
+  await migrateBookingSchema(db);
   await migrateNotificationLogChannels(db);
 
   const winterSeeded = await db.query("SELECT 1 FROM app_meta WHERE key = $1", [WINTER_DATES_SEEDED_KEY]);

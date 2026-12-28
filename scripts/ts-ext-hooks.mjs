@@ -4,6 +4,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const projectRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 const nextCacheStub = pathToFileURL(join(projectRoot, "scripts/next-cache-stub.mjs")).href;
+const nextHeadersStub = pathToFileURL(join(projectRoot, "scripts/next-headers-stub.mjs")).href;
 
 function existingFile(path) {
   return existsSync(path) && statSync(path).isFile();
@@ -25,6 +26,13 @@ export async function resolve(specifier, context, nextResolve) {
     return {
       shortCircuit: true,
       url: nextCacheStub,
+    };
+  }
+
+  if (specifier === "next/headers" || specifier === "next/headers.js") {
+    return {
+      shortCircuit: true,
+      url: nextHeadersStub,
     };
   }
 

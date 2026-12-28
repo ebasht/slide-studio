@@ -9,7 +9,11 @@ import type { BookingSource, BookingStatus, CarMode, Venue } from "@/lib/booking
 import { emailEnabled, isValidEmail, readEmailConfig } from "@/lib/notify/email-config";
 import { createEmailProvider, type EmailMessage } from "@/lib/notify/email-provider";
 import { adminReceivedEmail, studentBookingEmail, type BookingEmailData } from "@/lib/notify/email-templates";
-import { schoolTelegramConfigured, sendSchoolTelegram } from "@/lib/notify/telegram-school";
+import {
+  STUDENT_TELEGRAM_NOT_FOUND,
+  schoolTelegramConfigured,
+  sendSchoolTelegram,
+} from "@/lib/notify/telegram-school";
 import { sendStaffTelegram, staffTelegramConfigured } from "@/lib/notify/telegram-staff";
 import { withNotifyTimeout } from "@/lib/notify/timeout";
 
@@ -26,7 +30,7 @@ export type NotifyChannel = StudentChannel | "telegram_staff" | "email_admin";
 export type NotifyStatus = "sent" | "failed" | "skipped";
 
 export type NotifySenders = {
-  telegramStudent?: (input: { nick: string; message: string }) => Promise<void>;
+  telegramStudent?: (input: { nick: string; phone: string; message: string }) => Promise<void>;
   telegramStaff?: (input: { bookingId: number; text: string }) => Promise<void>;
   email?: (input: EmailMessage) => Promise<{ messageId: string } | void>;
 };
@@ -36,6 +40,8 @@ type BookingNotifyRow = {
   status: BookingStatus;
   source: BookingSource;
   comment: string | null;
+  reject_reason: string | null;
+  cancel_reason: string | null;
   car_mode: CarMode;
   own_make: string | null;
   own_model: string | null;
@@ -68,12 +74,13 @@ const EVENT_SUBJECT: Record<NotifyEvent, string> = {
 export function studentChannels(student: {
   email?: string | null;
   telegramNick: string | null;
+  phone?: string | null;
 }): StudentChannel[] {
   const channels: StudentChannel[] = [];
   if (isValidEmail(student.email)) {
     channels.push("email");
   }
-  if (student.telegramNick?.trim()) {
+  if (student.telegramNick?.trim() || student.phone?.trim()) {
     channels.push("telegram_student");
   }
   return channels;
@@ -114,6 +121,12 @@ function studentMessage(booking: BookingNotifyRow, event: NotifyEvent) {
   ];
   if (event === "received") {
     lines.push("Дождитесь подтверждения от школы.");
+  }
+  if (event === "rejected" && booking.reject_reason?.trim()) {
+    lines.push(`Причина: ${booking.reject_reason.trim()}`);
+  }
+  if (event === "cancelled" && booking.cancel_reason?.trim()) {
+    lines.push(`Причина: ${booking.cancel_reason.trim()}`);
   }
   return lines.join("\n");
 }
@@ -159,6 +172,8 @@ function bookingEmailData(booking: BookingNotifyRow): BookingEmailData {
     email: booking.email,
     telegramNick: booking.telegram_nick,
     comment: booking.comment,
+    rejectReason: booking.reject_reason,
+    cancelReason: booking.cancel_reason,
     carLabel: staffCarLabel(booking),
     sessionLabel: sessionLabel(booking),
     occupyingCount: Number(booking.occupying_count) || 0,
@@ -176,7 +191,7 @@ async function loadBooking(bookingId: number) {
   const db = await ensureDb();
   const occupying = occupyingStatuses();
   const result = await db.query<BookingNotifyRow>(
-    `SELECT b.id, b.status, b.source, b.comment, b.car_mode,
+    `SELECT b.id, b.status, b.source, b.comment, b.reject_reason, b.cancel_reason, b.car_mode,
             b.own_make, b.own_model, b.own_plate,
             c.name AS fleet_car_name, c.plate AS fleet_car_plate,
             st.id AS student_id, st.full_name, st.phone, st.email, st.telegram_nick,
@@ -320,8 +335,9 @@ async function deliverChannel(
       }
     } else if (channel === "telegram_student") {
       const nick = booking.telegram_nick?.trim() ?? "";
-      if (!nick) {
-        await writeLog(booking.id, channel, event, "skipped", "Telegram nick is empty");
+      const phone = booking.phone?.trim() ?? "";
+      if (!nick && !phone) {
+        await writeLog(booking.id, channel, event, "skipped", STUDENT_TELEGRAM_NOT_FOUND);
         return;
       }
       if (!senders?.telegramStudent && !schoolTelegramConfigured()) {
@@ -329,10 +345,18 @@ async function deliverChannel(
         return;
       }
       const send = senders?.telegramStudent ?? sendSchoolTelegram;
-      await withNotifyTimeout(
-        send({ nick, message: studentMessage(booking, event) }),
-        "School Telegram send",
-      );
+      try {
+        await withNotifyTimeout(
+          send({ nick, phone, message: studentMessage(booking, event) }),
+          "School Telegram send",
+        );
+      } catch (error) {
+        if (error instanceof Error && error.message === STUDENT_TELEGRAM_NOT_FOUND) {
+          await writeLog(booking.id, channel, event, "skipped", STUDENT_TELEGRAM_NOT_FOUND);
+          return;
+        }
+        throw error;
+      }
     } else {
       if (!senders?.telegramStaff && !staffTelegramConfigured()) {
         await writeLog(booking.id, channel, event, "failed", "Staff Telegram is not configured");
@@ -352,7 +376,7 @@ async function deliverChannel(
 
 function channelsForEvent(booking: BookingNotifyRow, event: NotifyEvent): NotifyChannel[] {
   const channels: NotifyChannel[] = ["email"];
-  if (booking.telegram_nick?.trim()) {
+  if (booking.telegram_nick?.trim() || booking.phone?.trim()) {
     channels.push("telegram_student");
   }
   if (booking.source === "site" && event === "received") {

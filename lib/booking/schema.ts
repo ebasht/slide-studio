@@ -5,7 +5,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   date DATE NOT NULL,
   start_time TIME NOT NULL,
   end_time TIME NOT NULL,
-  capacity INTEGER NOT NULL CHECK (capacity > 0),
+  capacity INTEGER NOT NULL CHECK (capacity >= 0),
   status TEXT NOT NULL CHECK (status IN ('open', 'cancelled')) DEFAULT 'open'
 );
 
@@ -39,6 +39,8 @@ CREATE TABLE IF NOT EXISTS bookings (
   own_plate TEXT,
   fleet_car_id INTEGER REFERENCES fleet_cars(id),
   comment TEXT,
+  reject_reason TEXT,
+  cancel_reason TEXT,
   source TEXT NOT NULL CHECK (source IN ('site', 'admin')),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -75,4 +77,29 @@ CREATE TABLE IF NOT EXISTS seat_holds (
 
 CREATE INDEX IF NOT EXISTS seat_holds_session_expires_idx
   ON seat_holds (session_id, expires_at);
+
+CREATE TABLE IF NOT EXISTS staff_reject_prompts (
+  chat_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  booking_id INTEGER NOT NULL REFERENCES bookings(id) ON DELETE CASCADE,
+  staff_message_id INTEGER NOT NULL,
+  staff_message_text TEXT,
+  action TEXT NOT NULL DEFAULT 'reject',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (chat_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS booking_rate_events (
+  id SERIAL PRIMARY KEY,
+  ip TEXT NOT NULL,
+  client_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('submit', 'submit_ok', 'hold')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS booking_rate_events_ip_kind_created_idx
+  ON booking_rate_events (ip, kind, created_at);
+
+CREATE INDEX IF NOT EXISTS booking_rate_events_client_kind_created_idx
+  ON booking_rate_events (client_id, kind, created_at);
 `;
