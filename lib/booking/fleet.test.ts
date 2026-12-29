@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { ensureDb } from "@/lib/db";
-import { createSiteBooking } from "./bookings.ts";
+import { approveBooking, createSiteBooking } from "./bookings.ts";
 import {
   createFleetCar,
   deleteFleetCar,
@@ -224,7 +224,7 @@ test("hidden car is unavailable for a session even when free", async () => {
   );
 });
 
-test("delete is refused when occupying bookings reference the car", async () => {
+test("delete is refused when a pending booking references the car", async () => {
   const carId = await createTestCar();
   const sessionId = await createTestSession({
     date: `${TEST_DATE_PREFIX}02`,
@@ -245,7 +245,7 @@ test("delete is refused when occupying bookings reference the car", async () => 
   assert.equal(listed.bookings.length > 0, true);
 });
 
-test("delete succeeds when the car has no occupying bookings", async () => {
+test("delete succeeds when the car has no active bookings", async () => {
   const carId = await createTestCar();
   const deleted = await deleteFleetCar(carId);
   assert.equal(deleted.error, undefined);
@@ -255,4 +255,28 @@ test("delete succeeds when the car has no occupying bookings", async () => {
     fleet.some((car) => car.id === carId),
     false,
   );
+});
+
+test("a pending rental leaves the car free until it is approved", async () => {
+  const carId = await createTestCar();
+  const sessionId = await createTestSession({ date: `${TEST_DATE_PREFIX}03`, capacity: 3 });
+  const first = await createSiteBooking(rentalInput(sessionId, carId));
+  const second = await createSiteBooking(rentalInput(sessionId, carId));
+  assert.ok("bookingId" in first && "bookingId" in second);
+  const isFree = async () => (await listFreeCarsForSession(sessionId)).some((car) => car.id === carId);
+  assert.equal(await isFree(), true);
+
+  assert.equal((await approveBooking(first.bookingId)).error, undefined);
+  assert.equal(await isFree(), false);
+  assert.equal((await approveBooking(second.bookingId)).error, "Выбранная машина занята");
+});
+
+test("a pending rental can be approved after the car is hidden", async () => {
+  const carId = await createTestCar();
+  const sessionId = await createTestSession({ date: `${TEST_DATE_PREFIX}04`, capacity: 3 });
+  const booked = await createSiteBooking(rentalInput(sessionId, carId));
+  assert.ok("bookingId" in booked);
+  assert.equal((await setFleetCarRentable(carId, false)).error, undefined);
+
+  assert.equal((await approveBooking(booked.bookingId)).error, undefined);
 });

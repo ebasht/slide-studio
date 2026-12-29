@@ -4,7 +4,6 @@ import Image from "next/image";
 import { useActionState, useEffect, useRef, useState, type FormEvent } from "react";
 import { ensureBookingClientAction, listFreeCarsAction, submitBookingFormAction } from "@/app/booking/actions";
 import { PhoneInput, TelegramNickInput } from "@/components/contact-inputs";
-import { useSeatHold } from "@/components/seat-hold";
 import { SessionPicker } from "@/components/session-picker";
 import {
   formatDayMonth,
@@ -82,7 +81,6 @@ export function BookingFlow({
   }
 
   const selected = selectedId == null ? null : (sessions.find((session) => session.id === selectedId) ?? null);
-  const hold = useSeatHold(state.bookingId ? null : (selected?.id ?? null));
 
   async function loadCars(sessionId: number) {
     const requestId = ++carsRequestId.current;
@@ -171,7 +169,6 @@ export function BookingFlow({
           onReset={(event) => event.preventDefault()}
         >
           <input type="hidden" name="sessionId" value={selected.id} />
-          <input type="hidden" name="holdToken" value={hold.token} />
           <input type="hidden" name="carMode" value={carMode} />
           <input type="hidden" name="formStartedAt" defaultValue="" />
           <div className="booking-hp" aria-hidden="true">
@@ -330,12 +327,6 @@ export function BookingFlow({
             />
           </label>
 
-          {hold.error ? (
-            <p className="booking-error" role="alert">
-              {hold.error}
-            </p>
-          ) : null}
-
           {state.error ? (
             <p className="booking-error" role="alert">
               {state.error}
@@ -347,8 +338,6 @@ export function BookingFlow({
             type="submit"
             disabled={
               pending ||
-              !hold.ready ||
-              Boolean(hold.error) ||
               (carMode === "rental" && (carsPending || carsError || fleetCarId == null))
             }
           >

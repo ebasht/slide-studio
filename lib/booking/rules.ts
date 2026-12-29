@@ -1,10 +1,17 @@
 import { sessionsOverlap } from "./time";
 import type { BookingStatus, SessionSlot } from "./types";
 
-const OCCUPYING: BookingStatus[] = ["pending", "confirmed"];
+// A booking takes a seat and a rental car only once staff approve it.
+const OCCUPYING: BookingStatus[] = ["confirmed"];
+// Bookings that are still in play, whether or not they take a seat yet.
+const ACTIVE: BookingStatus[] = ["pending", "confirmed"];
 
 export function occupyingStatuses() {
   return OCCUPYING;
+}
+
+export function activeStatuses() {
+  return ACTIVE;
 }
 
 export function occupiedSeatCount(bookings: { status: BookingStatus }[]) {
@@ -20,7 +27,7 @@ export function sessionIsFull(capacity: number, bookings: { status: BookingStatu
 }
 
 export function canEditSession(bookings: { status: BookingStatus }[]) {
-  return occupiedSeatCount(bookings) === 0;
+  return !bookings.some((booking) => ACTIVE.includes(booking.status));
 }
 
 export function carIsTaken({

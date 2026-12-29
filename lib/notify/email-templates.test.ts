@@ -52,6 +52,14 @@ test("student cancelled email includes the cancel reason", () => {
   assert.doesNotMatch(mail.html, /Ученик не сможет & приедет позже/);
 });
 
+test("student session cancelled email says the session itself is cancelled", () => {
+  const mail = studentBookingEmail({ ...booking, cancelReason: null }, "session_cancelled");
+  assert.equal(mail.subject, "Занятие отменено");
+  assert.match(mail.text, /Занятие: 1 октября · 21:00–23:00 · Дзержинский/);
+  assert.match(mail.text, /Школа отменила это занятие\. Ваша запись на него снята\./);
+  assert.doesNotMatch(mail.text, /Причина:/);
+});
+
 test("admin received email includes booking contacts and admin link", () => {
   const mail = adminReceivedEmail(booking);
   assert.equal(mail.subject, "Новая заявка #42");

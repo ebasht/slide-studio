@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
-import { submitBookingAction, holdSeatAction } from "../../app/booking/actions.ts";
+import { submitBookingAction } from "../../app/booking/actions.ts";
 import { ensureDb } from "@/lib/db";
 import { createAdminBooking } from "./bookings.ts";
 import { createSession } from "./sessions.ts";
@@ -12,7 +12,6 @@ import {
   BOOKING_RATE_LIMIT_ERROR,
   beginPublicBookingSubmit,
   bookingClientIp,
-  consumePublicHoldAttempt,
   finishPublicBookingSubmit,
 } from "./rate-limit.ts";
 import { setPublicBookingTestClient } from "./test-request.ts";
@@ -83,11 +82,6 @@ async function cleanupRateRows() {
      WHERE session_id IN (SELECT id FROM sessions WHERE date::text LIKE $1)`,
     [`${TEST_DATE_PREFIX}%`],
   );
-  await db.query(
-    `DELETE FROM seat_holds
-     WHERE session_id IN (SELECT id FROM sessions WHERE date::text LIKE $1)`,
-    [`${TEST_DATE_PREFIX}%`],
-  );
   await db.query("DELETE FROM sessions WHERE date::text LIKE $1", [`${TEST_DATE_PREFIX}%`]);
   await db.query("DELETE FROM students WHERE phone LIKE $1 OR email LIKE $2", [
     `${TEST_PHONE_PREFIX}%`,
@@ -140,7 +134,7 @@ function bookingForm(sessionId: number, overrides: Record<string, string> = {}) 
   return formData;
 }
 
-async function occupyingCount(sessionId: number) {
+async function activeCount(sessionId: number) {
   const db = await ensureDb();
   const result = await db.query<{ count: string }>(
     `SELECT COUNT(*)::text AS count FROM bookings
@@ -216,16 +210,6 @@ test("sixth submit attempt from the same IP within 10 minutes is rejected", asyn
   assert.equal(sixth.error, BOOKING_RATE_LIMIT_ERROR);
 });
 
-test("21st hold attempt from the same IP within 10 minutes is rejected", async () => {
-  const client = uniqueClient();
-  for (let i = 0; i < 20; i += 1) {
-    const result = await consumePublicHoldAttempt({ ip: client.ip, clientId: randomUUID() });
-    assert.equal(result.error, undefined);
-  }
-  const extra = await consumePublicHoldAttempt({ ip: client.ip, clientId: randomUUID() });
-  assert.equal(extra.error, BOOKING_RATE_LIMIT_ERROR);
-});
-
 test("different IPs and cookies are counted separately", async () => {
   const first = uniqueClient();
   const second = uniqueClient();
@@ -237,7 +221,7 @@ test("different IPs and cookies are counted separately", async () => {
   assert.equal(other.error, undefined);
 });
 
-test("submitBookingAction rejects a filled honeypot and does not occupy a seat", async () => {
+test("submitBookingAction rejects a filled honeypot and does not save a booking", async () => {
   const client = uniqueClient();
   setPublicBookingTestClient(client);
   const sessionId = await createTestSession(`${TEST_DATE_PREFIX}01`);
@@ -246,7 +230,7 @@ test("submitBookingAction rejects a filled honeypot and does not occupy a seat",
   );
   assert.equal(result.error, BOOKING_RATE_LIMIT_ERROR);
   assert.equal(result.bookingId, undefined);
-  assert.equal(await occupyingCount(sessionId), 0);
+  assert.equal(await activeCount(sessionId), 0);
 });
 
 test("submitBookingAction rejects a form submitted faster than 3 seconds", async () => {
@@ -257,7 +241,7 @@ test("submitBookingAction rejects a form submitted faster than 3 seconds", async
     bookingForm(sessionId, { [BOOKING_FORM_STARTED_FIELD]: String(Date.now()) }),
   );
   assert.equal(result.error, BOOKING_RATE_LIMIT_ERROR);
-  assert.equal(await occupyingCount(sessionId), 0);
+  assert.equal(await activeCount(sessionId), 0);
 });
 
 test("submitBookingAction rejects a fourth successful booking from the same client", async () => {
@@ -272,19 +256,7 @@ test("submitBookingAction rejects a fourth successful booking from the same clie
   const sessionId = await createTestSession(`${TEST_DATE_PREFIX}06`);
   const fourth = await submitBookingAction(bookingForm(sessionId));
   assert.equal(fourth.error, BOOKING_RATE_LIMIT_ERROR);
-  assert.equal(await occupyingCount(sessionId), 0);
-});
-
-test("holdSeatAction rejects the 21st hold from the same client", async () => {
-  const client = uniqueClient();
-  setPublicBookingTestClient(client);
-  const sessionId = await createTestSession(`${TEST_DATE_PREFIX}07`, 30);
-  for (let i = 0; i < 20; i += 1) {
-    const result = await holdSeatAction(sessionId, randomUUID());
-    assert.equal("error" in result, false);
-  }
-  const extra = await holdSeatAction(sessionId, randomUUID());
-  assert.equal("error" in extra && extra.error, BOOKING_RATE_LIMIT_ERROR);
+  assert.equal(await activeCount(sessionId), 0);
 });
 
 test("createAdminBooking still works after the public client hits the daily limit", async () => {
@@ -309,5 +281,5 @@ test("createAdminBooking still works after the public client hits the daily limi
     ownPlate: "А111АА777",
   });
   assert.equal("error" in admin, false);
-  assert.equal(await occupyingCount(sessionId), 1);
+  assert.equal(await activeCount(sessionId), 1);
 });

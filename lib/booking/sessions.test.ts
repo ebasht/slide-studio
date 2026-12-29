@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { ensureDb } from "@/lib/db";
-import { cancelSession, createSession, updateSession } from "./sessions.ts";
+import { cancelSession, createSession, updateSession, listAdminSessions } from "./sessions.ts";
 
 const TEST_DATE_PREFIX = "2099-04-";
 const TEST_PHONE_PREFIX = "task4-test-";
@@ -82,7 +82,7 @@ async function findSessionId(date: string, startTime: string, endTime: string) {
   return id;
 }
 
-async function insertOccupyingBooking(sessionId: number, phoneSuffix: string) {
+async function insertBooking(sessionId: number, phoneSuffix: string, status: "pending" | "confirmed" = "pending") {
   const db = await ensureDb();
   const student = await db.query<{ id: number }>(
     `INSERT INTO students (full_name, phone, email)
@@ -96,9 +96,9 @@ async function insertOccupyingBooking(sessionId: number, phoneSuffix: string) {
   );
   const booking = await db.query<{ id: number }>(
     `INSERT INTO bookings (session_id, student_id, status, car_mode, source)
-     VALUES ($1, $2, 'pending', 'own', 'admin')
+     VALUES ($1, $2, $3, 'own', 'admin')
      RETURNING id`,
-    [sessionId, student.rows[0].id],
+    [sessionId, student.rows[0].id, status],
   );
   return booking.rows[0].id;
 }
@@ -179,7 +179,7 @@ test("createSession rejects a negative capacity", async () => {
   assert.equal(created.error, "Укажите лимит мест");
 });
 
-test("updateSession can change capacity when the session has occupying bookings", async () => {
+test("updateSession keeps capacity at or above confirmed bookings and ignores pending ones", async () => {
   const date = `${TEST_DATE_PREFIX}02`;
   const created = await createSession({
     venue: "dzerzhinsky",
@@ -190,8 +190,9 @@ test("updateSession can change capacity when the session has occupying bookings"
   });
   assert.equal(created.error, undefined);
   const id = await findSessionId(date, "21:00", "23:00");
-  await insertOccupyingBooking(id, "edit-block-a");
-  await insertOccupyingBooking(id, "edit-block-b");
+  await insertBooking(id, "edit-block-a", "confirmed");
+  await insertBooking(id, "edit-block-b", "confirmed");
+  await insertBooking(id, "edit-block-c", "pending");
 
   const increased = await updateSession({
     id,
@@ -228,7 +229,7 @@ test("updateSession can change capacity when the session has occupying bookings"
   assert.equal(row.rows[0]?.capacity, 2);
 });
 
-test("updateSession still blocks schedule changes when the session has occupying bookings", async () => {
+test("updateSession blocks schedule changes while a booking is pending", async () => {
   const date = `${TEST_DATE_PREFIX}05`;
   const created = await createSession({
     venue: "dzerzhinsky",
@@ -239,7 +240,7 @@ test("updateSession still blocks schedule changes when the session has occupying
   });
   assert.equal(created.error, undefined);
   const id = await findSessionId(date, "21:00", "23:00");
-  await insertOccupyingBooking(id, "edit-schedule");
+  await insertBooking(id, "edit-schedule");
 
   const blocked = await updateSession({
     id,
@@ -250,6 +251,12 @@ test("updateSession still blocks schedule changes when the session has occupying
     capacity: 3,
   });
   assert.equal(blocked.error, "Занятие с заявками нельзя изменить");
+
+  const listed = (await listAdminSessions({ from: date, to: date })).find((session) => session.id === id);
+  assert.equal(listed?.canEdit, false);
+  assert.equal(listed?.occupyingCount, 0);
+  assert.equal(listed?.pendingCount, 1);
+  assert.equal(listed?.remainingSeats, 3);
 
   const db = await ensureDb();
   const row = await db.query<{ start_time: string }>(
@@ -270,7 +277,7 @@ test("updateSession succeeds when remaining bookings are not occupying", async (
   });
   assert.equal(created.error, undefined);
   const id = await findSessionId(date, "21:00", "23:00");
-  const bookingId = await insertOccupyingBooking(id, "edit-ok");
+  const bookingId = await insertBooking(id, "edit-ok");
   const db = await ensureDb();
   await db.query("UPDATE bookings SET status = 'cancelled' WHERE id = $1", [bookingId]);
 
@@ -287,7 +294,7 @@ test("updateSession succeeds when remaining bookings are not occupying", async (
   assert.equal(row.rows[0]?.capacity, 4);
 });
 
-test("cancelSession cancels the session and occupying bookings", async () => {
+test("cancelSession cancels the session and its pending bookings", async () => {
   const date = `${TEST_DATE_PREFIX}04`;
   const created = await createSession({
     venue: "dzerzhinsky",
@@ -298,7 +305,7 @@ test("cancelSession cancels the session and occupying bookings", async () => {
   });
   assert.equal(created.error, undefined);
   const id = await findSessionId(date, "18:00", "20:00");
-  const bookingId = await insertOccupyingBooking(id, "cancel");
+  const bookingId = await insertBooking(id, "cancel");
 
   const cancelled = await cancelSession(id);
   assert.equal(cancelled.error, undefined);

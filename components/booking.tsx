@@ -13,7 +13,6 @@ import {
 import { useRouter, useSearchParams } from "next/navigation";
 import { listBookingSessionsAction, listFreeCarsAction } from "@/app/booking/actions";
 import { BookingFlow } from "@/components/booking-flow";
-import { seatHoldToken } from "@/components/seat-hold";
 import type { FleetCar } from "@/lib/booking/fleet";
 import type { BookingSessionOption } from "@/lib/booking/sessions";
 
@@ -76,7 +75,7 @@ function BookingDialog({
     let cancelled = false;
 
     Promise.all([
-      listBookingSessionsAction(seatHoldToken()),
+      listBookingSessionsAction(),
       sessionId ? listFreeCarsAction(sessionId) : Promise.resolve([] as FleetCar[]),
     ])
       .then(([nextSessions, nextCars]) => {

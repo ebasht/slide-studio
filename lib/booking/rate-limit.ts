@@ -14,8 +14,6 @@ const SUBMIT_OK_LIMIT = 3;
 const SUBMIT_OK_WINDOW = "24 hours";
 const SUBMIT_LIMIT = 5;
 const SUBMIT_WINDOW = "10 minutes";
-const HOLD_LIMIT = 20;
-const HOLD_WINDOW = "10 minutes";
 
 export type BookingClient = {
   ip: string;
@@ -102,17 +100,6 @@ export async function beginPublicBookingSubmit(client: BookingClient): Promise<B
 export async function finishPublicBookingSubmit(client: BookingClient) {
   await withClientLock(client, async (connection) => {
     await insertEvent(connection, client, "submit_ok");
-  });
-}
-
-export async function consumePublicHoldAttempt(client: BookingClient): Promise<BookingRateLimitResult> {
-  return withClientLock(client, async (connection) => {
-    const holdCount = await countEvents(connection, client, "hold", HOLD_WINDOW);
-    await insertEvent(connection, client, "hold");
-    if (holdCount >= HOLD_LIMIT) {
-      return { error: BOOKING_RATE_LIMIT_ERROR };
-    }
-    return {};
   });
 }
 

@@ -93,7 +93,7 @@ function chatMatches(chatId: string | number | undefined, expectedChatId: string
   return chatId != null && String(chatId) === expectedChatId;
 }
 
-function occupying(status: string | null) {
+function isActive(status: string | null) {
   return status === "pending" || status === "confirmed";
 }
 
@@ -261,7 +261,7 @@ export async function POST(request: Request) {
       }
     } else if (previous === "cancelled") {
       answer = "Заявка уже отменена";
-    } else if (!occupying(previous)) {
+    } else if (!isActive(previous)) {
       answer = "Эту заявку нельзя отменить";
     } else if (chatId == null || callback.message?.message_id == null) {
       answer = "Нельзя отменить заявку";

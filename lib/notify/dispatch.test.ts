@@ -3,8 +3,8 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { ensureDb } from "@/lib/db";
-import { cancelBooking, createAdminBooking, createSiteBooking, rejectBooking } from "@/lib/booking/bookings";
-import { createSession } from "@/lib/booking/sessions";
+import { approveBooking, cancelBooking, createAdminBooking, createSiteBooking, rejectBooking } from "@/lib/booking/bookings";
+import { cancelSession, createSession } from "@/lib/booking/sessions";
 import {
   listFailedNotifications,
   notifyBookingEvent,
@@ -639,6 +639,29 @@ test("cancelled student email and telegram include the cancel reason", async () 
   assert.match(notify.log.emails[0]?.text ?? "", /Причина: Ученик не сможет приехать/);
   assert.equal(notify.log.students.length, 1);
   assert.match(notify.log.students[0]?.message ?? "", /Причина: Ученик не сможет приехать/);
+});
+
+test("cancelling a session tells the approved student that the session is cancelled", async () => {
+  const sessionId = await createTestSession(`${TEST_DATE_PREFIX}21`);
+  const created = await createSiteBooking(ownCarInput(sessionId));
+  assert.ok("bookingId" in created);
+  assert.equal((await approveBooking(created.bookingId)).error, undefined);
+
+  const cancelled = await cancelSession(sessionId);
+  assert.deepEqual(cancelled.cancelledBookingIds, [created.bookingId]);
+
+  const failing = fakeSenders({ failStudent: true });
+  await notifyBookingEvent(created.bookingId, "session_cancelled", failing.senders);
+  assert.equal(failing.log.emails.length, 1);
+  assert.equal(failing.log.emails[0]?.subject, "Занятие отменено");
+  assert.equal(failing.log.staff.length, 0);
+
+  const retry = fakeSenders();
+  await retryFailedNotifications(created.bookingId, retry.senders);
+  assert.equal(retry.log.emails.length, 0);
+  assert.equal(retry.log.students.length, 1);
+  assert.match(retry.log.students[0]?.message ?? "", /^Занятие отменено\n/);
+  assert.match(retry.log.students[0]?.message ?? "", /Школа отменила это занятие/);
 });
 
 test("student email is sent for approval, rejection, transfer, car change and cancel", async () => {

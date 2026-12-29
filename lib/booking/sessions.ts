@@ -1,7 +1,7 @@
 import { io } from "next/cache";
 import type { Pool, PoolClient } from "pg";
 import { ensureDb } from "@/lib/db";
-import { canEditSession, occupyingStatuses, remainingSeats } from "@/lib/booking/rules";
+import { activeStatuses, canEditSession, occupiedSeatCount, remainingSeats } from "@/lib/booking/rules";
 import { sessionHasEnded, sessionsOverlap } from "@/lib/booking/time";
 import type { BookingStatus, SessionSlot, SessionStatus, Venue } from "@/lib/booking/types";
 
@@ -53,11 +53,10 @@ type SessionRow = {
   status: SessionStatus;
   occupying_count: string | number;
   pending_count: string | number;
-  hold_count: string | number;
+  active_count: string | number;
 };
 
-function sessionSelect(tokenParam: number) {
-  return `
+const SESSION_SELECT = `
   s.id,
   s.venue,
   s.date::text AS date,
@@ -66,15 +65,12 @@ function sessionSelect(tokenParam: number) {
   s.capacity,
   s.status,
   (SELECT COUNT(*) FROM bookings b
-    WHERE b.session_id = s.id AND b.status IN ('pending', 'confirmed')) AS occupying_count,
+    WHERE b.session_id = s.id AND b.status = 'confirmed') AS occupying_count,
   (SELECT COUNT(*) FROM bookings b
     WHERE b.session_id = s.id AND b.status = 'pending') AS pending_count,
-  (SELECT COUNT(*) FROM seat_holds h
-    WHERE h.session_id = s.id
-      AND h.expires_at > NOW()
-      AND ($${tokenParam}::text IS NULL OR h.token <> $${tokenParam})) AS hold_count
+  (SELECT COUNT(*) FROM bookings b
+    WHERE b.session_id = s.id AND b.status IN ('pending', 'confirmed')) AS active_count
 `;
-}
 
 const OVERLAP_ERROR = "На этой площадке уже есть занятие, которое пересекается по времени";
 const EDIT_BLOCKED_ERROR = "Занятие с заявками нельзя изменить";
@@ -142,7 +138,7 @@ function mapSlot(row: SessionRow): SessionSlot {
 }
 
 function occupyingCount(row: SessionRow) {
-  return (Number(row.occupying_count) || 0) + (Number(row.hold_count) || 0);
+  return Number(row.occupying_count) || 0;
 }
 
 function pendingCount(row: SessionRow) {
@@ -153,14 +149,13 @@ async function loadSessionRows(
   db: Pool | PoolClient,
   whereSql: string,
   params: unknown[],
-  excludeHoldToken?: string | null,
 ) {
   const result = await db.query<SessionRow>(
-    `SELECT ${sessionSelect(params.length + 1)}
+    `SELECT ${SESSION_SELECT}
      FROM sessions s
      ${whereSql}
      ORDER BY s.date ASC, s.start_time ASC, s.id ASC`,
-    [...params, excludeHoldToken ?? null],
+    params,
   );
   return result.rows;
 }
@@ -197,13 +192,10 @@ async function findOverlap(
   );
 }
 
-export async function listOpenPublicSessions(
-  range?: {
-    from: string;
-    to: string;
-  },
-  excludeHoldToken?: string | null,
-): Promise<PublicSession[]> {
+export async function listOpenPublicSessions(range?: {
+  from: string;
+  to: string;
+}): Promise<PublicSession[]> {
   await io();
   const db = await ensureDb();
   const rows = range
@@ -211,9 +203,8 @@ export async function listOpenPublicSessions(
         db,
         "WHERE s.status = 'open' AND s.date >= $1 AND s.date <= $2",
         [range.from, range.to],
-        excludeHoldToken,
       )
-    : await loadSessionRows(db, "WHERE s.status = 'open'", [], excludeHoldToken);
+    : await loadSessionRows(db, "WHERE s.status = 'open'", []);
   return rows
     .map((row) => {
       const slot = mapSlot(row);
@@ -248,7 +239,7 @@ export async function listAdminSessions(range: { from: string; to: string }): Pr
       occupyingCount: count,
       pendingCount: pendingCount(row),
       remainingSeats: remainingSeats(slot.capacity, occupying),
-      canEdit: slot.status === "open" && canEditSession(occupying),
+      canEdit: slot.status === "open" && Number(row.active_count) === 0,
       ended: sessionHasEnded(slot),
     };
   });
@@ -328,12 +319,11 @@ export async function updateSession(input: UpdateSessionInput): Promise<{ error?
       await lockVenueDate(client, parsed.venue, parsed.date);
     }
 
-    const occupying = occupyingStatuses();
     const bookings = await client.query<{ status: BookingStatus }>(
       `SELECT status FROM bookings
        WHERE session_id = $1 AND status = ANY($2::text[])
        FOR UPDATE`,
-      [input.id, occupying],
+      [input.id, activeStatuses()],
     );
     if (!canEditSession(bookings.rows)) {
       const scheduleChanged =
@@ -345,30 +335,13 @@ export async function updateSession(input: UpdateSessionInput): Promise<{ error?
         await client.query("ROLLBACK");
         return { error: EDIT_BLOCKED_ERROR };
       }
-      const holds = await client.query<{ count: string }>(
-        `SELECT COUNT(*)::text AS count
-         FROM seat_holds
-         WHERE session_id = $1 AND expires_at > NOW()`,
-        [input.id],
-      );
-      if (parsed.capacity < bookings.rows.length + (Number(holds.rows[0]?.count) || 0)) {
+      if (parsed.capacity < occupiedSeatCount(bookings.rows)) {
         await client.query("ROLLBACK");
         return { error: CAPACITY_BELOW_OCCUPIED_ERROR };
       }
       await client.query("UPDATE sessions SET capacity = $1 WHERE id = $2", [parsed.capacity, input.id]);
       await client.query("COMMIT");
       return {};
-    }
-
-    const holds = await client.query<{ count: string }>(
-      `SELECT COUNT(*)::text AS count
-       FROM seat_holds
-       WHERE session_id = $1 AND expires_at > NOW()`,
-      [input.id],
-    );
-    if (parsed.capacity < (Number(holds.rows[0]?.count) || 0)) {
-      await client.query("ROLLBACK");
-      return { error: CAPACITY_BELOW_OCCUPIED_ERROR };
     }
 
     const overlap = await findOverlap(client, parsed, input.id);
@@ -416,12 +389,11 @@ export async function cancelSession(id: number): Promise<CancelSessionResult> {
       return { cancelledBookingIds: [] };
     }
 
-    const occupying = occupyingStatuses();
     const bookings = await client.query<{ id: number }>(
       `SELECT id FROM bookings
        WHERE session_id = $1 AND status = ANY($2::text[])
        FOR UPDATE`,
-      [id, occupying],
+      [id, activeStatuses()],
     );
     const cancelledBookingIds = bookings.rows.map((row) => row.id);
 

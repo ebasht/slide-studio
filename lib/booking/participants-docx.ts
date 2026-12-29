@@ -1,5 +1,5 @@
 import type { AdminBooking } from "@/lib/booking/bookings";
-import { occupyingStatuses } from "@/lib/booking/rules";
+import { activeStatuses } from "@/lib/booking/rules";
 import { formatDayMonth, formatTimeRange, venueLabel } from "@/lib/schedule-format";
 
 export type ParticipantRow = {
@@ -9,9 +9,9 @@ export type ParticipantRow = {
 };
 
 export function participantRows(bookings: AdminBooking[]): ParticipantRow[] {
-  const occupying = new Set(occupyingStatuses());
+  const active = new Set(activeStatuses());
   return bookings
-    .filter((booking) => occupying.has(booking.status))
+    .filter((booking) => active.has(booking.status))
     .map((booking) => ({
       fullName: booking.fullName,
       car:

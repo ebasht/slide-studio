@@ -1,8 +1,7 @@
 import { io } from "next/cache";
 import type { PoolClient } from "pg";
 import { ensureDb } from "@/lib/db";
-import { consumeSeatHold, countActiveHolds } from "@/lib/booking/holds";
-import { carIsTaken, occupyingStatuses, remainingSeats } from "@/lib/booking/rules";
+import { activeStatuses, carIsTaken, occupyingStatuses, sessionIsFull } from "@/lib/booking/rules";
 import { normalizeTelegramNick } from "@/lib/booking/contact-format";
 import { normalizePhone, upsertStudentRow } from "@/lib/booking/students";
 import { sessionHasEnded } from "@/lib/booking/time";
@@ -22,7 +21,6 @@ export type SiteBookingInput = {
   fleetCarId?: number | null;
   comment?: string | null;
   consent?: boolean;
-  holdToken?: string | null;
 };
 
 export type AdminBookingInput = Omit<SiteBookingInput, "consent">;
@@ -123,18 +121,28 @@ function mapSlot(row: SessionLockRow): SessionSlot {
   };
 }
 
+async function sessionHasNoSeats(client: PoolClient, session: SessionSlot) {
+  const bookings = await client.query<{ status: BookingStatus }>(
+    `SELECT status FROM bookings
+     WHERE session_id = $1 AND status = ANY($2::text[])
+     FOR UPDATE`,
+    [session.id, occupyingStatuses()],
+  );
+  return sessionIsFull(session.capacity, bookings.rows);
+}
+
 async function rejectRentalIfTaken(
   client: PoolClient,
   target: SessionSlot,
   fleetCarId: number,
-  excludeBookingId?: number,
+  { excludeBookingId, allowHidden = false }: { excludeBookingId?: number; allowHidden?: boolean } = {},
 ): Promise<{ error: string } | null> {
   const car = await client.query<{ id: number; rentable: boolean }>(
     "SELECT id, rentable FROM fleet_cars WHERE id = $1 FOR UPDATE",
     [fleetCarId],
   );
   const fleetCar = car.rows[0];
-  if (!fleetCar || !fleetCar.rentable) {
+  if (!fleetCar || (!fleetCar.rentable && !allowHidden)) {
     return { error: RENTAL_MISSING_ERROR };
   }
 
@@ -223,16 +231,8 @@ async function createBooking(
       return { error: SESSION_ENDED_ERROR };
     }
 
-    const occupying = occupyingStatuses();
-    const occupyingBookings = await client.query<{ status: BookingStatus }>(
-      `SELECT status FROM bookings
-       WHERE session_id = $1 AND status = ANY($2::text[])
-       FOR UPDATE`,
-      [session.id, occupying],
-    );
-    const heldSeats = await countActiveHolds(client, session.id, input.holdToken);
     const adminUnlimited = write.source === "admin" && session.capacity === 0;
-    if (!adminUnlimited && remainingSeats(session.capacity, occupyingBookings.rows) <= heldSeats) {
+    if (!adminUnlimited && (await sessionHasNoSeats(client, session))) {
       await client.query("ROLLBACK");
       return { error: SESSION_FULL_ERROR };
     }
@@ -256,7 +256,7 @@ async function createBooking(
       `SELECT id FROM bookings
        WHERE session_id = $1 AND student_id = $2 AND status = ANY($3::text[])
        LIMIT 1`,
-      [session.id, studentId, occupying],
+      [session.id, studentId, activeStatuses()],
     );
     if (duplicate.rows[0]) {
       await client.query("ROLLBACK");
@@ -288,7 +288,6 @@ async function createBooking(
       "INSERT INTO booking_events (booking_id, kind) VALUES ($1, 'created')",
       [bookingId],
     );
-    await consumeSeatHold(client, input.holdToken);
     await client.query("COMMIT");
     return { bookingId };
   } catch (error) {
@@ -405,8 +404,8 @@ function isBookingStatus(value: string): value is BookingStatus {
   return value === "pending" || value === "confirmed" || value === "rejected" || value === "cancelled";
 }
 
-function isOccupying(status: BookingStatus) {
-  return occupyingStatuses().includes(status);
+function isActive(status: BookingStatus) {
+  return activeStatuses().includes(status);
 }
 
 function parseBookingId(id: number) {
@@ -510,24 +509,57 @@ export async function approveBooking(id: number): Promise<BookingMutationResult>
   const db = await ensureDb();
   const client = await db.connect();
   try {
-    await client.query("BEGIN");
-    const booking = await lockBooking(client, bookingId);
-    if (!booking) {
-      await client.query("ROLLBACK");
-      return { error: BOOKING_MISSING_ERROR };
-    }
-    if (booking.status === "confirmed") {
+    for (let attempt = 0; attempt < SESSION_BOOKING_LOCK_RETRIES; attempt += 1) {
+      await client.query("BEGIN");
+      // The session lock makes concurrent approvals wait for each other, so
+      // they cannot both take the last seat.
+      const locked = await lockSessionsThenBooking(client, bookingId);
+      if (locked.kind === "retry") {
+        await client.query("ROLLBACK");
+        continue;
+      }
+      if (locked.kind === "missing-booking") {
+        await client.query("ROLLBACK");
+        return { error: BOOKING_MISSING_ERROR };
+      }
+      const { booking, sessions } = locked;
+      if (booking.status === "confirmed") {
+        await client.query("COMMIT");
+        return { bookingId };
+      }
+      if (booking.status !== "pending") {
+        await client.query("ROLLBACK");
+        return { error: APPROVE_ERROR };
+      }
+
+      const sessionRow = sessions.get(booking.session_id);
+      if (!sessionRow) {
+        await client.query("ROLLBACK");
+        return { error: SESSION_MISSING_ERROR };
+      }
+      const session = mapSlot(sessionRow);
+      if (session.capacity !== 0 && (await sessionHasNoSeats(client, session))) {
+        await client.query("ROLLBACK");
+        return { error: SESSION_FULL_ERROR };
+      }
+
+      if (booking.car_mode === "rental" && booking.fleet_car_id) {
+        const rentalError = await rejectRentalIfTaken(client, session, booking.fleet_car_id, {
+          excludeBookingId: booking.id,
+          allowHidden: true,
+        });
+        if (rentalError) {
+          await client.query("ROLLBACK");
+          return rentalError;
+        }
+      }
+
+      await client.query("UPDATE bookings SET status = 'confirmed' WHERE id = $1", [bookingId]);
+      await writeEvent(client, bookingId, "approved");
       await client.query("COMMIT");
       return { bookingId };
     }
-    if (booking.status !== "pending") {
-      await client.query("ROLLBACK");
-      return { error: APPROVE_ERROR };
-    }
-    await client.query("UPDATE bookings SET status = 'confirmed' WHERE id = $1", [bookingId]);
-    await writeEvent(client, bookingId, "approved");
-    await client.query("COMMIT");
-    return { bookingId };
+    throw new Error("Не удалось заблокировать заявку для одобрения");
   } catch (error) {
     await client.query("ROLLBACK");
     throw error;
@@ -593,7 +625,7 @@ export async function cancelBooking(id: number, reason: string): Promise<Booking
       await client.query("COMMIT");
       return { bookingId };
     }
-    if (!isOccupying(booking.status)) {
+    if (!isActive(booking.status)) {
       await client.query("ROLLBACK");
       return { error: CANCEL_ERROR };
     }
@@ -634,7 +666,7 @@ export async function transferBooking(id: number, sessionId: number): Promise<Bo
         return { error: BOOKING_MISSING_ERROR };
       }
       const { booking, sessions } = locked;
-      if (!isOccupying(booking.status)) {
+      if (!isActive(booking.status)) {
         await client.query("ROLLBACK");
         return { error: TRANSFER_ERROR };
       }
@@ -658,26 +690,15 @@ export async function transferBooking(id: number, sessionId: number): Promise<Bo
         return { error: SESSION_ENDED_ERROR };
       }
 
-      const occupying = occupyingStatuses();
-      const occupyingBookings = await client.query<{ status: BookingStatus }>(
-        `SELECT status FROM bookings
-         WHERE session_id = $1 AND status = ANY($2::text[])
-         FOR UPDATE`,
-        [target.id, occupying],
-      );
-      const heldSeats = await countActiveHolds(client, target.id);
-      if (target.capacity !== 0 && remainingSeats(target.capacity, occupyingBookings.rows) <= heldSeats) {
+      if (target.capacity !== 0 && (await sessionHasNoSeats(client, target))) {
         await client.query("ROLLBACK");
         return { error: SESSION_FULL_ERROR };
       }
 
       if (booking.car_mode === "rental" && booking.fleet_car_id) {
-        const rentalError = await rejectRentalIfTaken(
-          client,
-          target,
-          booking.fleet_car_id,
-          booking.id,
-        );
+        const rentalError = await rejectRentalIfTaken(client, target, booking.fleet_car_id, {
+          excludeBookingId: booking.id,
+        });
         if (rentalError) {
           await client.query("ROLLBACK");
           return rentalError;
@@ -722,7 +743,7 @@ export async function changeBookingCar(
         return { error: BOOKING_MISSING_ERROR };
       }
       const { booking, sessions } = locked;
-      if (!isOccupying(booking.status)) {
+      if (!isActive(booking.status)) {
         await client.query("ROLLBACK");
         return { error: CAR_CHANGE_ERROR };
       }
@@ -735,12 +756,9 @@ export async function changeBookingCar(
       const session = mapSlot(sessionRow);
 
       if (parsed.carMode === "rental") {
-        const rentalError = await rejectRentalIfTaken(
-          client,
-          session,
-          Number(car.fleetCarId),
-          booking.id,
-        );
+        const rentalError = await rejectRentalIfTaken(client, session, Number(car.fleetCarId), {
+          excludeBookingId: booking.id,
+        });
         if (rentalError) {
           await client.query("ROLLBACK");
           return rentalError;

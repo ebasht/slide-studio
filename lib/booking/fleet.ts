@@ -1,6 +1,6 @@
 import { io } from "next/cache";
 import { ensureDb } from "@/lib/db";
-import { carIsTaken, occupyingStatuses } from "@/lib/booking/rules";
+import { activeStatuses, carIsTaken, occupyingStatuses } from "@/lib/booking/rules";
 import { sessionHasEnded } from "@/lib/booking/time";
 import type { BookingStatus, SessionSlot, SessionStatus, Venue } from "@/lib/booking/types";
 
@@ -22,7 +22,7 @@ export type FleetCarInput = {
   plate: string;
 };
 
-export type FleetOccupyingBooking = {
+export type FleetActiveBooking = {
   id: number;
   status: BookingStatus;
   date: string;
@@ -33,7 +33,7 @@ export type FleetOccupyingBooking = {
 };
 
 export type FleetCarWithBookings = FleetCar & {
-  bookings: FleetOccupyingBooking[];
+  bookings: FleetActiveBooking[];
 };
 
 const NAME_ERROR = "Укажите название";
@@ -43,7 +43,7 @@ const PLATE_ERROR = "Укажите госномер";
 const SLUG_ERROR = "Укажите slug";
 const SLUG_TAKEN_ERROR = "Такой slug уже есть";
 const CAR_MISSING_ERROR = "Машина не найдена";
-const DELETE_OCCUPYING_ERROR = "Машину с активными бронями можно только скрыть";
+const DELETE_ACTIVE_ERROR = "Машину с активными бронями можно только скрыть";
 
 function isUniqueViolation(error: unknown) {
   return (
@@ -243,15 +243,14 @@ export async function deleteFleetCar(id: number): Promise<{ error?: string }> {
       return { error: CAR_MISSING_ERROR };
     }
 
-    const occupying = occupyingStatuses();
-    const occupyingBookings = await client.query<{ id: number }>(
+    const activeBookings = await client.query<{ id: number }>(
       `SELECT id FROM bookings
        WHERE fleet_car_id = $1 AND status = ANY($2::text[])`,
-      [carId, occupying],
+      [carId, activeStatuses()],
     );
-    if (occupyingBookings.rows.length > 0) {
+    if (activeBookings.rows.length > 0) {
       await client.query("ROLLBACK");
-      return { error: DELETE_OCCUPYING_ERROR };
+      return { error: DELETE_ACTIVE_ERROR };
     }
 
     await client.query(
@@ -278,7 +277,6 @@ export async function listFleetWithBookings(): Promise<FleetCarWithBookings[]> {
      ORDER BY id ASC`,
   );
 
-  const occupying = occupyingStatuses();
   const bookings = await db.query<{
     id: number;
     fleet_car_id: number;
@@ -299,10 +297,10 @@ export async function listFleetWithBookings(): Promise<FleetCarWithBookings[]> {
      JOIN students st ON st.id = b.student_id
      WHERE b.fleet_car_id IS NOT NULL AND b.status = ANY($1::text[])
      ORDER BY s.date ASC, s.start_time ASC, b.id ASC`,
-    [occupying],
+    [activeStatuses()],
   );
 
-  const bookingsByCar = new Map<number, FleetOccupyingBooking[]>();
+  const bookingsByCar = new Map<number, FleetActiveBooking[]>();
   for (const row of bookings.rows) {
     const list = bookingsByCar.get(row.fleet_car_id) ?? [];
     list.push({

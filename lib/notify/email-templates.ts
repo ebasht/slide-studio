@@ -6,7 +6,8 @@ export type BookingEmailEvent =
   | "rejected"
   | "transferred"
   | "car_changed"
-  | "cancelled";
+  | "cancelled"
+  | "session_cancelled";
 
 export type BookingEmailData = {
   id: number;
@@ -38,6 +39,7 @@ const EVENT_SUBJECT: Record<BookingEmailEvent, string> = {
   transferred: "Запись перенесена",
   car_changed: "Машина в заявке изменена",
   cancelled: "Запись отменена",
+  session_cancelled: "Занятие отменено",
 };
 
 export function escapeHtml(value: string) {
@@ -64,6 +66,9 @@ export function studentBookingEmail(booking: BookingEmailData, event: BookingEma
   }
   if (event === "rejected" && booking.rejectReason?.trim()) {
     lines.push(`Причина: ${booking.rejectReason.trim()}`);
+  }
+  if (event === "session_cancelled") {
+    lines.push("Школа отменила это занятие. Ваша запись на него снята.");
   }
   if (event === "cancelled" && booking.cancelReason?.trim()) {
     lines.push(`Причина: ${booking.cancelReason.trim()}`);

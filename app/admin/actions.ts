@@ -173,7 +173,7 @@ export async function cancelSessionAction(
   const result = await cancelSession(id);
   if (result.error) return { error: result.error };
   for (const bookingId of result.cancelledBookingIds) {
-    await notifyBookingEvent(bookingId, "cancelled");
+    await notifyBookingEvent(bookingId, "session_cancelled");
   }
   refreshPublic();
   return {};
@@ -366,7 +366,6 @@ export async function createAdminBookingAction(
     ownPlate: readText(formData, "ownPlate") || null,
     fleetCarId: readOptionalId(formData, "fleetCarId"),
     comment: readText(formData, "comment") || null,
-    holdToken: readText(formData, "holdToken") || null,
   });
   if ("error" in result) return { error: result.error };
   await notifyBookingEvent(result.bookingId, "approved");

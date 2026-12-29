@@ -9,7 +9,7 @@ import {
 } from "./rules.ts";
 import type { SessionSlot } from "./types.ts";
 
-test("pending and confirmed occupy seats", () => {
+test("only confirmed bookings occupy seats", () => {
   assert.equal(
     occupiedSeatCount([
       { status: "pending" },
@@ -17,19 +17,26 @@ test("pending and confirmed occupy seats", () => {
       { status: "rejected" },
       { status: "cancelled" },
     ]),
-    2,
+    1,
   );
 });
 
 test("full session has zero remaining seats", () => {
-  const bookings = Array.from({ length: 3 }, () => ({ status: "pending" as const }));
+  const bookings = Array.from({ length: 3 }, () => ({ status: "confirmed" as const }));
   assert.equal(remainingSeats(3, bookings), 0);
   assert.equal(sessionIsFull(3, bookings), true);
 });
 
-test("session with occupying bookings cannot be edited", () => {
+test("pending bookings leave every seat free", () => {
+  const bookings = Array.from({ length: 3 }, () => ({ status: "pending" as const }));
+  assert.equal(remainingSeats(3, bookings), 3);
+  assert.equal(sessionIsFull(3, bookings), false);
+});
+
+test("session with pending or confirmed bookings cannot be edited", () => {
   assert.equal(canEditSession([{ status: "cancelled" }]), true);
   assert.equal(canEditSession([{ status: "pending" }]), false);
+  assert.equal(canEditSession([{ status: "confirmed" }]), false);
 });
 
 test("rental car is taken on an overlapping session", () => {
@@ -41,4 +48,7 @@ test("rental car is taken on an overlapping session", () => {
   const bookings = [{ sessionId: 1, fleetCarId: 7, status: "confirmed" as const }];
   assert.equal(carIsTaken({ carId: 7, target: sessions[1], sessions, bookings }), true);
   assert.equal(carIsTaken({ carId: 7, target: sessions[2], sessions, bookings }), false);
+
+  const pending = [{ sessionId: 1, fleetCarId: 7, status: "pending" as const }];
+  assert.equal(carIsTaken({ carId: 7, target: sessions[1], sessions, bookings: pending }), false);
 });

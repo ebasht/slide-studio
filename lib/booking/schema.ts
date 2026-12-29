@@ -67,6 +67,7 @@ CREATE TABLE IF NOT EXISTS notification_log (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- No longer used: seats are taken on approval. Kept while older deployments still query it.
 CREATE TABLE IF NOT EXISTS seat_holds (
   id SERIAL PRIMARY KEY,
   session_id INTEGER NOT NULL REFERENCES sessions(id),

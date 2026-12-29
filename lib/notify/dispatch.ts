@@ -23,7 +23,8 @@ export type NotifyEvent =
   | "rejected"
   | "transferred"
   | "car_changed"
-  | "cancelled";
+  | "cancelled"
+  | "session_cancelled";
 
 export type StudentChannel = "email" | "telegram_student";
 export type NotifyChannel = StudentChannel | "telegram_staff" | "email_admin";
@@ -69,6 +70,7 @@ const EVENT_SUBJECT: Record<NotifyEvent, string> = {
   transferred: "Запись перенесена",
   car_changed: "Машина в заявке изменена",
   cancelled: "Запись отменена",
+  session_cancelled: "Занятие отменено",
 };
 
 export function studentChannels(student: {
@@ -124,6 +126,9 @@ function studentMessage(booking: BookingNotifyRow, event: NotifyEvent) {
   }
   if (event === "rejected" && booking.reject_reason?.trim()) {
     lines.push(`Причина: ${booking.reject_reason.trim()}`);
+  }
+  if (event === "session_cancelled") {
+    lines.push("Школа отменила это занятие. Ваша запись на него снята.");
   }
   if (event === "cancelled" && booking.cancel_reason?.trim()) {
     lines.push(`Причина: ${booking.cancel_reason.trim()}`);

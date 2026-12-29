@@ -14,7 +14,6 @@ import {
   type ActionState,
 } from "@/app/admin/actions";
 import { PhoneInput, TelegramNickInput } from "@/components/contact-inputs";
-import { useSeatHold } from "@/components/seat-hold";
 import type { AdminBooking } from "@/lib/booking/bookings";
 import type { FleetCar } from "@/lib/booking/fleet";
 import type { PublicSession } from "@/lib/booking/sessions";
@@ -68,6 +67,7 @@ const NOTIFY_EVENT_LABEL: Record<string, string> = {
   transferred: "перенос",
   car_changed: "смена машины",
   cancelled: "отмена",
+  session_cancelled: "отмена занятия",
 };
 
 function sessionLabel(session: Pick<PublicSession, "date" | "startTime" | "endTime" | "venue">) {
@@ -82,7 +82,7 @@ function carLabel(booking: AdminBooking) {
   return [booking.ownMake, booking.ownModel, booking.ownPlate].filter(Boolean).join(" ") || "Своя машина";
 }
 
-function occupying(status: BookingStatus) {
+function isActive(status: BookingStatus) {
   return status === "pending" || status === "confirmed";
 }
 
@@ -365,10 +365,10 @@ function BookingDetails({
             <RejectForm id={booking.id} />
           </>
         ) : null}
-        {occupying(booking.status) ? <CancelForm id={booking.id} /> : null}
+        {isActive(booking.status) ? <CancelForm id={booking.id} /> : null}
       </div>
 
-      {occupying(booking.status) ? (
+      {isActive(booking.status) ? (
         <>
           <TransferForm booking={booking} sessions={sessions} />
           <ChangeCarForm booking={booking} cars={cars} />
@@ -619,8 +619,6 @@ export function ManualBookingForm({
   const [carMode, setCarMode] = useState<CarMode>(defaultCar?.carMode ?? "own");
   const [fleetCarId, setFleetCarId] = useState(defaultCar?.fleetCarId ?? 0);
   const [cars, setCars] = useState<FleetCar[]>([]);
-  const skipHold = selectedSession?.capacity === 0;
-  const hold = useSeatHold(skipHold || sessionId <= 0 ? null : sessionId);
   const wasPending = useRef(false);
   const fleetOptions: { id: number; name: string; gearbox: string; plate: string }[] =
     fleetCarId && !cars.some((car) => car.id === fleetCarId)
@@ -673,7 +671,6 @@ export function ManualBookingForm({
             />
           </label>
           <input type="hidden" name="sessionId" value={selectedSession.id} />
-          <input type="hidden" name="holdToken" value={hold.token} />
         </>
       ) : (
         <label>
@@ -690,7 +687,6 @@ export function ManualBookingForm({
               </option>
             ))}
           </select>
-          <input type="hidden" name="holdToken" value={hold.token} />
         </label>
       )}
       <label>
@@ -756,14 +752,9 @@ export function ManualBookingForm({
         Комментарий
         <input name="comment" />
       </label>
-      <button
-        className="button button-accent"
-        type="submit"
-        disabled={pending || (!skipHold && (!hold.ready || Boolean(hold.error)))}
-      >
+      <button className="button button-accent" type="submit" disabled={pending}>
         Записать
       </button>
-      {!skipHold && hold.error ? <p className="admin-error">{hold.error}</p> : null}
       {state.error ? <p className="admin-error">{state.error}</p> : null}
     </form>
   );

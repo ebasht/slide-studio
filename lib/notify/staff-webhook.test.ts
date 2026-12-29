@@ -117,13 +117,13 @@ async function cleanupTestRows() {
   );
 }
 
-async function createTestSession(date: string) {
+async function createTestSession(date: string, capacity = 3) {
   const created = await createSession({
     venue: "dzerzhinsky",
     date,
     startTime: "21:00",
     endTime: "23:00",
-    capacity: 3,
+    capacity,
   });
   assert.equal(created.error, undefined);
   const db = await ensureDb();
@@ -324,6 +324,21 @@ test("staff webhook approves a pending booking", async () => {
     JSON.stringify(edited?.body.reply_markup ?? {}).includes("Отменить"),
     true,
   );
+});
+
+test("staff webhook tells staff when there is no seat left to approve", async () => {
+  telegramCalls.length = 0;
+  const sessionId = await createTestSession(`${TEST_DATE_PREFIX}09`, 1);
+  const waiting = await createSiteBooking(ownCarInput(sessionId));
+  const seated = await createAdminBooking(ownCarInput(sessionId));
+  assert.ok("bookingId" in waiting && "bookingId" in seated);
+
+  const response = await POST(callbackRequest({ secret: SECRET, data: `approve:${waiting.bookingId}` }));
+  assert.equal(response.status, 200);
+  assert.equal(await bookingStatus(waiting.bookingId), "pending");
+  assert.equal(await approvedLogCount(waiting.bookingId), 0);
+  assert.equal(lastTelegramCall("answerCallbackQuery")?.body.text, "На это занятие мест нет");
+  assert.equal(lastTelegramCall("editMessageText"), undefined);
 });
 
 test("staff webhook reject asks for a reason and keeps the booking pending", async () => {

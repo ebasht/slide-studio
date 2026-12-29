@@ -16,7 +16,7 @@ import {
   transferBooking,
 } from "./bookings.ts";
 import { listFreeCarsForSession, listRentableCars } from "./fleet.ts";
-import { createSession } from "./sessions.ts";
+import { createSession, listOpenPublicSessions, updateSession } from "./sessions.ts";
 import { createStudent, normalizePhone, studentVisitCount, upsertStudent } from "./students.ts";
 
 const TEST_DATE_PREFIX = "2099-06-";
@@ -145,7 +145,7 @@ async function createTestSession({
   return id;
 }
 
-async function occupyingCount(sessionId: number) {
+async function activeCount(sessionId: number) {
   const db = await ensureDb();
   const result = await db.query<{ count: string }>(
     `SELECT COUNT(*)::text AS count FROM bookings
@@ -153,6 +153,13 @@ async function occupyingCount(sessionId: number) {
     [sessionId],
   );
   return Number(result.rows[0]?.count ?? 0);
+}
+
+async function publicSession(sessionId: number) {
+  const sessions = await listOpenPublicSessions();
+  const session = sessions.find((item) => item.id === sessionId);
+  assert.ok(session);
+  return session;
 }
 
 before(async () => {
@@ -173,8 +180,8 @@ after(async () => {
   }
 });
 
-test("last seat is gone after one occupying booking", () => {
-  assert.equal(remainingSeats(1, [{ status: "pending" }]), 0);
+test("last seat is gone after one confirmed booking", () => {
+  assert.equal(remainingSeats(1, [{ status: "confirmed" }]), 0);
 });
 
 test("createSiteBooking rejects a missing email", async () => {
@@ -201,7 +208,7 @@ test("createSiteBooking rejects missing consent", async () => {
   }
 });
 
-test("createSiteBooking saves a pending site booking and occupies a seat", async () => {
+test("createSiteBooking saves a pending site booking without taking a seat", async () => {
   const sessionId = await createTestSession({ date: `${TEST_DATE_PREFIX}01`, capacity: 2 });
   const result = await createSiteBooking(ownCarInput(sessionId));
   assert.equal("bookingId" in result, true);
@@ -222,10 +229,11 @@ test("createSiteBooking saves a pending site booking and occupies a seat", async
     [result.bookingId],
   );
   assert.equal(event.rows[0]?.kind, "created");
-  assert.equal(await occupyingCount(sessionId), 1);
+  assert.equal(await activeCount(sessionId), 1);
+  assert.equal((await publicSession(sessionId)).occupyingCount, 0);
 });
 
-test("createSiteBooking rejects a second occupying booking for the same student and session", async () => {
+test("createSiteBooking rejects a second active booking for the same student and session", async () => {
   const sessionId = await createTestSession({ date: `${TEST_DATE_PREFIX}11`, capacity: 3 });
   const phone = uniquePhone();
   const first = await createSiteBooking(ownCarInput(sessionId, phone));
@@ -236,7 +244,7 @@ test("createSiteBooking rejects a second occupying booking for the same student 
   if ("error" in duplicatePending) {
     assert.equal(duplicatePending.error, "Вы уже записаны на это занятие");
   }
-  assert.equal(await occupyingCount(sessionId), 1);
+  assert.equal(await activeCount(sessionId), 1);
 
   if (!("bookingId" in first)) return;
   const approved = await approveBooking(first.bookingId);
@@ -247,7 +255,7 @@ test("createSiteBooking rejects a second occupying booking for the same student 
   if ("error" in duplicateConfirmed) {
     assert.equal(duplicateConfirmed.error, "Вы уже записаны на это занятие");
   }
-  assert.equal(await occupyingCount(sessionId), 1);
+  assert.equal(await activeCount(sessionId), 1);
 });
 
 test("createSiteBooking allows the same student to book again after the previous booking is rejected", async () => {
@@ -262,36 +270,36 @@ test("createSiteBooking allows the same student to book again after the previous
 
   const second = await createSiteBooking(ownCarInput(sessionId, phone));
   assert.equal("bookingId" in second, true);
-  assert.equal(await occupyingCount(sessionId), 1);
+  assert.equal(await activeCount(sessionId), 1);
 });
 
-test("createSiteBooking rejects the last seat once it is taken", async () => {
+test("createSiteBooking accepts applications until the last seat is approved", async () => {
   const sessionId = await createTestSession({ date: `${TEST_DATE_PREFIX}02`, capacity: 1 });
   const first = await createSiteBooking(ownCarInput(sessionId));
-  assert.equal("bookingId" in first, true);
-
   const second = await createSiteBooking(ownCarInput(sessionId));
-  assert.equal("error" in second, true);
-  if ("error" in second) {
-    assert.equal(second.error, "На это занятие мест нет");
-  }
-  assert.equal(await occupyingCount(sessionId), 1);
+  assert.equal("bookingId" in first, true);
+  assert.equal("bookingId" in second, true);
+  assert.equal((await publicSession(sessionId)).isFull, false);
+  if (!("bookingId" in first)) return;
+
+  const approved = await approveBooking(first.bookingId);
+  assert.equal(approved.error, undefined);
+  assert.equal((await publicSession(sessionId)).isFull, true);
+
+  const third = await createSiteBooking(ownCarInput(sessionId));
+  assert.equal("error" in third && third.error, "На это занятие мест нет");
 });
 
-test("two concurrent bookings cannot both take the last seat", async () => {
+test("two concurrent approvals cannot both take the last seat", async () => {
   const sessionId = await createTestSession({ date: `${TEST_DATE_PREFIX}03`, capacity: 1 });
-  const [left, right] = await Promise.all([
-    createSiteBooking(ownCarInput(sessionId)),
-    createSiteBooking(ownCarInput(sessionId)),
-  ]);
-  const successes = [left, right].filter((result) => "bookingId" in result);
-  const failures = [left, right].filter((result) => "error" in result);
-  assert.equal(successes.length, 1);
-  assert.equal(failures.length, 1);
-  if ("error" in failures[0]) {
-    assert.equal(failures[0].error, "На это занятие мест нет");
-  }
-  assert.equal(await occupyingCount(sessionId), 1);
+  const first = await createSiteBooking(ownCarInput(sessionId));
+  const second = await createSiteBooking(ownCarInput(sessionId));
+  assert.ok("bookingId" in first && "bookingId" in second);
+
+  const results = await Promise.all([approveBooking(first.bookingId), approveBooking(second.bookingId)]);
+  assert.equal(results.filter((result) => !result.error).length, 1);
+  assert.equal(results.find((result) => result.error)?.error, "На это занятие мест нет");
+  assert.equal((await publicSession(sessionId)).occupyingCount, 1);
 });
 
 test("createSiteBooking rejects a cancelled or ended session", async () => {
@@ -353,7 +361,7 @@ test("createSiteBooking rejects a rental car taken on an overlapping session", a
     capacity: 3,
   });
 
-  const first = await createSiteBooking({
+  const first = await createAdminBooking({
     ...ownCarInput(morningId),
     carMode: "rental",
     fleetCarId: carId,
@@ -384,7 +392,7 @@ test("createSiteBooking rejects a rental car taken on an overlapping session", a
   assert.equal("bookingId" in evening, true);
 });
 
-test("two concurrent overlapping rental bookings cannot both take the same car", async () => {
+test("two concurrent overlapping rental approvals cannot both take the same car", async () => {
   const cars = await listRentableCars();
   assert.ok(cars.length > 0);
   const carId = cars[0].id;
@@ -413,18 +421,13 @@ test("two concurrent overlapping rental bookings cannot both take the same car",
     ownPlate: null,
   });
 
-  const [left, right] = await Promise.all([
-    createSiteBooking(rentalInput(morningId)),
-    createSiteBooking(rentalInput(overlapId)),
-  ]);
-  const successes = [left, right].filter((result) => "bookingId" in result);
-  const failures = [left, right].filter((result) => "error" in result);
-  assert.equal(successes.length, 1);
-  assert.equal(failures.length, 1);
-  if ("error" in failures[0]) {
-    assert.equal(failures[0].error, "Выбранная машина занята");
-  }
-  assert.equal((await occupyingCount(morningId)) + (await occupyingCount(overlapId)), 1);
+  const morning = await createSiteBooking(rentalInput(morningId));
+  const overlap = await createSiteBooking(rentalInput(overlapId));
+  assert.ok("bookingId" in morning && "bookingId" in overlap);
+
+  const results = await Promise.all([approveBooking(morning.bookingId), approveBooking(overlap.bookingId)]);
+  assert.equal(results.filter((result) => !result.error).length, 1);
+  assert.equal(results.find((result) => result.error)?.error, "Выбранная машина занята");
 });
 
 test("upsertStudent finds the student by phone and updates contacts", async () => {
@@ -507,7 +510,7 @@ test("createSiteBooking rejects a session with capacity 0", async () => {
   if ("error" in result) {
     assert.equal(result.error, "На это занятие мест нет");
   }
-  assert.equal(await occupyingCount(sessionId), 0);
+  assert.equal(await activeCount(sessionId), 0);
 });
 
 test("createAdminBooking adds a student to a session with capacity 0", async () => {
@@ -516,7 +519,7 @@ test("createAdminBooking adds a student to a session with capacity 0", async () 
   const second = await createAdminBooking(ownCarInput(sessionId));
   assert.equal("bookingId" in first, true);
   assert.equal("bookingId" in second, true);
-  assert.equal(await occupyingCount(sessionId), 2);
+  assert.equal(await activeCount(sessionId), 2);
 });
 
 test("createAdminBooking saves a confirmed admin booking", async () => {
@@ -544,7 +547,7 @@ test("createAdminBooking saves a confirmed admin booking", async () => {
   );
   assert.equal(booking.rows[0]?.status, "confirmed");
   assert.equal(booking.rows[0]?.source, "admin");
-  assert.equal(await occupyingCount(sessionId), 1);
+  assert.equal(await activeCount(sessionId), 1);
 });
 
 test("listRentableCars returns only cars available for rent", async () => {
@@ -583,7 +586,7 @@ test("listFreeCarsForSession hides a car taken on an overlapping session", async
     capacity: 3,
   });
 
-  const booked = await createSiteBooking({
+  const booked = await createAdminBooking({
     ...ownCarInput(morningId),
     carMode: "rental",
     fleetCarId: carId,
@@ -637,7 +640,7 @@ test("submitBookingAction saves a booking without a consent checkbox", async () 
   const result = await submitBookingAction(formData);
   assert.equal(result.error, undefined);
   assert.equal(typeof result.bookingId, "number");
-  assert.equal(await occupyingCount(sessionId), 1);
+  assert.equal(await activeCount(sessionId), 1);
 });
 
 test("submitBookingAction saves a pending booking", async () => {
@@ -743,7 +746,47 @@ test("approveBooking confirms a pending booking", async () => {
   assert.equal("error" in result, false);
   assert.equal((await bookingStatus(created.bookingId))?.status, "confirmed");
   assert.equal((await bookingEventKinds(created.bookingId)).includes("approved"), true);
-  assert.equal(await occupyingCount(sessionId), 1);
+  assert.equal(await activeCount(sessionId), 1);
+});
+
+test("approveBooking keeps the booking pending when the session is full", async () => {
+  await cleanupTask8Rows();
+  const date = `${TASK8_DATE_PREFIX}21`;
+  const sessionId = await createTestSession({ date, capacity: 1 });
+  const waiting = await createSiteBooking(task8OwnCar(sessionId));
+  const seated = await createAdminBooking(task8OwnCar(sessionId));
+  assert.ok("bookingId" in waiting && "bookingId" in seated);
+
+  const full = await approveBooking(waiting.bookingId);
+  assert.equal(full.error, "На это занятие мест нет");
+  assert.equal((await bookingStatus(waiting.bookingId))?.status, "pending");
+  assert.equal((await bookingEventKinds(waiting.bookingId)).includes("approved"), false);
+
+  const raised = await updateSession({
+    id: sessionId,
+    venue: "dzerzhinsky",
+    date,
+    startTime: "21:00",
+    endTime: "23:00",
+    capacity: 2,
+  });
+  assert.equal(raised.error, undefined);
+  const approved = await approveBooking(waiting.bookingId);
+  assert.equal(approved.error, undefined);
+  assert.equal((await bookingStatus(waiting.bookingId))?.status, "confirmed");
+});
+
+test("approveBooking ignores the limit on a session with capacity 0", async () => {
+  await cleanupTask8Rows();
+  const sourceId = await createTestSession({ date: `${TASK8_DATE_PREFIX}22`, capacity: 1 });
+  const targetId = await createTestSession({ date: `${TASK8_DATE_PREFIX}23`, capacity: 0 });
+  const created = await createSiteBooking(task8OwnCar(sourceId));
+  assert.ok("bookingId" in created);
+  assert.equal((await transferBooking(created.bookingId, targetId)).error, undefined);
+
+  const approved = await approveBooking(created.bookingId);
+  assert.equal(approved.error, undefined);
+  assert.equal((await bookingStatus(created.bookingId))?.status, "confirmed");
 });
 
 test("approveBooking is a no-op success for an already confirmed booking", async () => {
@@ -787,19 +830,19 @@ test("approveBooking rejects a rejected or cancelled booking", async () => {
   assert.equal((await bookingStatus(cancelled.bookingId))?.status, "cancelled");
 });
 
-test("rejectBooking rejects a pending booking and frees the seat", async () => {
+test("rejectBooking rejects a pending booking", async () => {
   await cleanupTask8Rows();
   const sessionId = await createTestSession({ date: `${TASK8_DATE_PREFIX}04`, capacity: 1 });
   const created = await createSiteBooking(task8OwnCar(sessionId));
   assert.equal("bookingId" in created, true);
   if (!("bookingId" in created)) return;
-  assert.equal(await occupyingCount(sessionId), 1);
+  assert.equal(await activeCount(sessionId), 1);
 
   const result = await rejectBooking(created.bookingId, "Нет свободной машины");
   assert.equal("error" in result, false);
   assert.equal((await bookingStatus(created.bookingId))?.status, "rejected");
   assert.equal((await bookingEventKinds(created.bookingId)).includes("rejected"), true);
-  assert.equal(await occupyingCount(sessionId), 0);
+  assert.equal(await activeCount(sessionId), 0);
 });
 
 test("rejectBooking requires a reason and stores it separately from the student comment", async () => {
@@ -875,7 +918,7 @@ test("transferBooking moves a confirmed booking and keeps its status", async () 
   const created = await createAdminBooking(task8OwnCar(sourceId));
   assert.equal("bookingId" in created, true);
   if (!("bookingId" in created)) return;
-  assert.equal(await occupyingCount(sourceId), 1);
+  assert.equal(await activeCount(sourceId), 1);
 
   const result = await transferBooking(created.bookingId, targetId);
   assert.equal("error" in result, false);
@@ -883,8 +926,8 @@ test("transferBooking moves a confirmed booking and keeps its status", async () 
   assert.equal(row?.status, "confirmed");
   assert.equal(row?.session_id, targetId);
   assert.equal((await bookingEventKinds(created.bookingId)).includes("transferred"), true);
-  assert.equal(await occupyingCount(sourceId), 0);
-  assert.equal(await occupyingCount(targetId), 1);
+  assert.equal(await activeCount(sourceId), 0);
+  assert.equal(await activeCount(targetId), 1);
 });
 
 test("transferBooking keeps a pending booking pending", async () => {
@@ -918,8 +961,8 @@ test("transferBooking rejects a full target session", async () => {
     assert.equal(result.error, "На это занятие мест нет");
   }
   assert.equal((await bookingStatus(moving.bookingId))?.session_id, sourceId);
-  assert.equal(await occupyingCount(sourceId), 1);
-  assert.equal(await occupyingCount(targetId), 1);
+  assert.equal(await activeCount(sourceId), 1);
+  assert.equal(await activeCount(targetId), 1);
 });
 
 test("transferBooking moves a booking onto a session with capacity 0", async () => {
@@ -933,8 +976,8 @@ test("transferBooking moves a booking onto a session with capacity 0", async () 
   const result = await transferBooking(moving.bookingId, targetId);
   assert.equal("error" in result, false);
   assert.equal((await bookingStatus(moving.bookingId))?.session_id, targetId);
-  assert.equal(await occupyingCount(sourceId), 0);
-  assert.equal(await occupyingCount(targetId), 1);
+  assert.equal(await activeCount(sourceId), 0);
+  assert.equal(await activeCount(targetId), 1);
 });
 
 test("transferBooking rejects a cancelled or ended target session", async () => {
@@ -1107,8 +1150,8 @@ test("transferBooking and a concurrent booking on the target both finish", async
   assert.equal("error" in transfer, false);
   assert.equal("bookingId" in booking, true);
   assert.equal((await bookingStatus(created.bookingId))?.session_id, targetId);
-  assert.equal(await occupyingCount(sourceId), 0);
-  assert.equal(await occupyingCount(targetId), 2);
+  assert.equal(await activeCount(sourceId), 0);
+  assert.equal(await activeCount(targetId), 2);
 });
 
 test("createStudent rejects a phone that is already taken", async () => {
