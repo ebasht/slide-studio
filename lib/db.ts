@@ -25,7 +25,19 @@ function getPool() {
     throw new Error("DATABASE_URL is not set");
   }
   if (!globalForDb.ssPool || globalForDb.ssPool.ended) {
-    globalForDb.ssPool = new Pool({ connectionString });
+    // The database is on another host, so reconnecting costs several round trips.
+    // Keep connections open between visits.
+    globalForDb.ssPool = new Pool({
+      connectionString,
+      idleTimeoutMillis: 5 * 60 * 1000,
+      keepAlive: true,
+      allowExitOnIdle: true,
+    });
+    // Without a listener, a dropped idle connection would crash the process.
+    // The pool replaces it on the next query.
+    globalForDb.ssPool.on("error", (error) => {
+      console.error("Idle database connection failed:", error.message);
+    });
     globalForDb.ssDbReady = undefined;
   }
   return globalForDb.ssPool;
@@ -184,9 +196,5 @@ export async function ensureDb() {
     });
   }
   await globalForDb.ssDbReady;
-  const db = getPool();
-  await db.query(
-    `ALTER TABLE winter_dates ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT '${DEFAULT_WINTER_DESCRIPTION}'`,
-  );
-  return db;
+  return getPool();
 }

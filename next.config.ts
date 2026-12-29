@@ -5,7 +5,12 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   images: {
-    qualities: [75, 90],
+    // AVIF first: about half the size of WebP on our photos.
+    formats: ["image/avif", "image/webp"],
+    // The default list ends at 3840, which made large screens load a 3 MB hero.
+    deviceSizes: [640, 750, 828, 1080, 1200, 1920, 2560],
+    // URLs carry no content hash: when replacing a photo, give the file a new name.
+    minimumCacheTTL: 60 * 60 * 24 * 31,
   },
   async redirects() {
     return [

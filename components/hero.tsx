@@ -5,7 +5,7 @@ export function Hero() {
   return (
     <section className="hero" aria-label="Тренировки Slide Studio">
       <div className="hero-media">
-        <Image src={heroSlide.image} alt={heroSlide.alt} fill priority quality={90} sizes="100vw" />
+        <Image src={heroSlide.image} alt={heroSlide.alt} fill preload fetchPriority="high" sizes="100vw" />
       </div>
       <div className="shell hero-inner">
         <div>
