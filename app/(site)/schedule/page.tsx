@@ -42,7 +42,10 @@ async function ScheduleMonth({
             className="button button-quiet"
             href={schedulePageHref("/schedule", { month: prevMonth, venue })}
           >
-            Предыдущий месяц
+            <span className="schedule-month-arrow" aria-hidden="true">
+              ←
+            </span>
+            <span className="schedule-month-label">Предыдущий месяц</span>
           </Link>
         ) : (
           <span />
@@ -51,7 +54,10 @@ async function ScheduleMonth({
           {formatDayMonth(range.from)} — {formatDayMonth(range.to)}
         </p>
         <Link className="button button-quiet" href={schedulePageHref("/schedule", { month: nextMonth, venue })}>
-          Следующий месяц
+          <span className="schedule-month-label">Следующий месяц</span>
+          <span className="schedule-month-arrow" aria-hidden="true">
+            →
+          </span>
         </Link>
       </div>
       <ScheduleFromDb monthOffset={monthOffset} venue={venue} />

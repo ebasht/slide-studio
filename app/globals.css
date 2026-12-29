@@ -167,6 +167,8 @@ details p { padding-bottom: 18px; color: var(--muted); }
 .schedule-month-nav { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 0 0 28px; }
 .schedule-month-nav p { font-weight: 750; }
 .schedule-month-nav .button { min-height: 44px; }
+.schedule-month-nav .schedule-month-label { font-size: inherit; line-height: inherit; }
+.schedule-month-arrow { display: none; }
 .schedule-months { display: grid; gap: clamp(22px, 3vw, 40px); }
 .schedule-month h3 { font-size: clamp(24px, 2.6vw, 36px); }
 .schedule-list { margin: 12px 0 0; padding: 0; list-style: none; }
@@ -266,7 +268,9 @@ body:has(.cookie-banner) { padding-bottom: min(52vh, 360px); }
 .booking-car-mode legend { margin-bottom: 10px; font-weight: 750; font-size: 14px; }
 .booking-car-toggle { display: flex; flex-wrap: wrap; gap: 10px; }
 .booking-rental { display: grid; gap: 14px; }
-.booking-car { display: block; width: 100%; padding: 0; text-align: left; color: inherit; background: var(--surface); cursor: pointer; }
+/* Flex column: a stretched <button> otherwise centres its content and shifts the photo down. */
+.booking-car { display: flex; flex-direction: column; justify-content: flex-start; align-items: stretch; width: 100%; min-width: 0; padding: 0; text-align: left; color: inherit; background: var(--surface); cursor: pointer; }
+.fleet-card.booking-car h2 { padding-right: 0; font-size: clamp(17px, 2.2vw, 24px); line-height: 1.1; letter-spacing: -.035em; overflow-wrap: anywhere; }
 .booking-car-selected { border-color: var(--action); box-shadow: 0 0 0 2px var(--action); }
 .booking-comment { display: grid; gap: 5px; font-weight: 700; font-size: 14px; }
 .booking-comment textarea { display: block; width: 100%; min-width: 0; min-height: 88px; border: 1px solid #dbdbdb; border-radius: 9px; background: var(--paper); padding: 8px 12px; font: inherit; font-size: 16px; font-weight: 400; resize: vertical; }
@@ -331,9 +335,14 @@ dialog p { color: var(--muted); }
   .shell { width: calc(100% - 36px); }
   .hero-media { inset: auto 0 0; height: 56%; }
   .hero-media img { object-position: 58% 78%; }
-  .hero-media::after { background: linear-gradient(180deg, #111111 0%, #1111118c 33%, transparent 62%), linear-gradient(0deg, #111111cc, transparent 28%); }
+  .header-inner { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .header .site-logo { width: min(100%, 150px); }
+  .header nav { justify-content: flex-start; gap: 0 18px; padding: 4px 0 8px; }
+  .header nav a { padding-block: 8px; white-space: nowrap; }
+  .hero-media::after { background: linear-gradient(180deg, var(--dark) 0%, #2929298c 33%, transparent 62%), linear-gradient(0deg, #111111cc, transparent 28%); }
   .hero-inner { align-items: start; min-height: 0; padding-block: 38px clamp(190px, 60vw, 340px); }
-  .hero h1, .hero .hero-title { font-size: clamp(26px, 7.4vw, 36px); }
+  /* Slant the glyphs, not the block: skewing a multi-line block staggers its left edge. */
+  .hero h1, .hero .hero-title { width: calc(100% / .84); font-size: clamp(26px, 7.4vw, 36px); font-style: italic; transform: scaleX(.84); text-wrap: balance; }
   .hero-intro { margin-top: 16px; }
   .hero-actions { margin-top: 20px; }
   .button { min-height: 44px; padding-inline: 12px; }
@@ -348,8 +357,10 @@ dialog p { color: var(--muted); }
   .section-head { align-items: start; flex-wrap: wrap; margin-bottom: 20px; }
   .section-head .text-link { margin-top: 8px; }
   .program-grid, .catalogue-heading, .detail-hero, .lesson-inner, .questions, .footer-inner, .location-grid, .about, .review-grid { grid-template-columns: 1fr; }
-  .schedule-list li { grid-template-columns: auto minmax(0, 1fr); }
-  .schedule-list .button, .schedule-full { grid-column: 2; justify-self: start; }
+  /* Fixed date column: each row is its own grid, so "auto" gave every weekday a different indent. */
+  .schedule-list li { grid-template-columns: 5.75rem minmax(0, 1fr) auto; gap: 10px 12px; }
+  .schedule-time { white-space: nowrap; }
+  .schedule-meta > :first-child { margin-top: 0; }
   .program-grid { gap: 18px; }
   .program-card { min-height: clamp(300px, 80vw, 420px); }
   .lesson .button, .steps { grid-column: auto; grid-row: auto; }
@@ -360,9 +371,14 @@ dialog p { color: var(--muted); }
   .booking-strip { align-items: flex-start; flex-direction: column; }
   .schedule-venue-tabs { flex-direction: column; }
   .schedule-venue-tab { width: 100%; }
-  .schedule-month-nav { align-items: stretch; flex-direction: column; }
-  .schedule-month-nav .button { width: 100%; }
+  /* One row: arrow, period, arrow. Labels stay available to screen readers. */
+  .schedule-month-nav { gap: 8px; }
+  .schedule-month-nav > span:empty { display: none; }
+  .schedule-month-nav .button { position: relative; flex: 0 0 44px; width: 44px; padding: 0; border-color: var(--line); }
+  .schedule-month-arrow { display: block; }
+  .schedule-month-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .booking-selected { align-items: flex-start; flex-direction: column; }
+  .booking-picker .schedule-list li { grid-template-columns: 5.75rem minmax(0, 1fr); }
   .booking-picker .schedule-list .button, .booking-picker .schedule-full { grid-column: 2; justify-self: start; }
   .detail-hero { gap: 0; }
   .detail-media { aspect-ratio: 3 / 2; min-height: 0; }
@@ -375,9 +391,22 @@ dialog p { color: var(--muted); }
   .cookie-settings-link { margin-left: 0; width: 100%; text-align: left; }
 }
 
+@media (max-width: 480px) {
+  .hero-actions .actions { width: 100%; }
+  .hero-actions .button { flex: 1 1 100%; font-size: 16px; }
+}
+
+/* Touch screens keep :hover after a tap, which left the button looking pressed. */
+@media (hover: none) and (max-width: 720px) {
+  .schedule-month-nav .button-quiet:hover { background: white; border-color: var(--line); transform: none; }
+}
+
+@media (max-width: 345px) {
+  .schedule-list li { grid-template-columns: 5.75rem minmax(0, 1fr); }
+  .schedule-list .button, .schedule-full { grid-column: 2; justify-self: start; }
+}
+
 @media (max-width: 420px) {
-  .header nav { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; }
-  .hero .button-accent { padding-inline: 12px; font-size: 16px; text-align: center; white-space: normal; }
   .booking-fields { grid-template-columns: 1fr; }
 }
 
