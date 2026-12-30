@@ -1,5 +1,6 @@
 import { io } from "next/cache";
 import { ensureDb } from "@/lib/db";
+import { requestSheetsSync } from "@/lib/sheets/sync";
 import { activeStatuses, carIsTaken, occupyingStatuses } from "@/lib/booking/rules";
 import { sessionHasEnded } from "@/lib/booking/time";
 import type { BookingStatus, SessionSlot, SessionStatus, Venue } from "@/lib/booking/types";
@@ -253,12 +254,13 @@ export async function deleteFleetCar(id: number): Promise<{ error?: string }> {
       return { error: DELETE_ACTIVE_ERROR };
     }
 
-    await client.query(
+    const detached = await client.query(
       `UPDATE bookings SET fleet_car_id = NULL WHERE fleet_car_id = $1`,
       [carId],
     );
     await client.query("DELETE FROM fleet_cars WHERE id = $1", [carId]);
     await client.query("COMMIT");
+    if (detached.rowCount) requestSheetsSync();
     return {};
   } catch (error) {
     await client.query("ROLLBACK");

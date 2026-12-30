@@ -13,6 +13,7 @@ import { normalizePhone, upsertStudentRow } from "@/lib/booking/students";
 import { sessionHasEnded } from "@/lib/booking/time";
 import type { BookingSource, BookingStatus, CarMode, SessionSlot, SessionStatus, Venue } from "@/lib/booking/types";
 import { listFailedNotifications } from "@/lib/notify/dispatch";
+import { requestSheetsSync } from "@/lib/sheets/sync";
 
 export type SiteBookingInput = {
   sessionId: number;
@@ -300,6 +301,7 @@ async function createBooking(
       [bookingId],
     );
     await client.query("COMMIT");
+    requestSheetsSync();
     return { bookingId };
   } catch (error) {
     await client.query("ROLLBACK");
@@ -568,6 +570,7 @@ export async function approveBooking(id: number): Promise<BookingMutationResult>
       await client.query("UPDATE bookings SET status = 'confirmed' WHERE id = $1", [bookingId]);
       await writeEvent(client, bookingId, "approved");
       await client.query("COMMIT");
+      requestSheetsSync();
       return { bookingId };
     }
     throw new Error("Не удалось заблокировать заявку для одобрения");
@@ -608,6 +611,7 @@ export async function rejectBooking(id: number, reason: string): Promise<Booking
     ]);
     await writeEvent(client, bookingId, "rejected", rejectReason);
     await client.query("COMMIT");
+    requestSheetsSync();
     return { bookingId };
   } catch (error) {
     await client.query("ROLLBACK");
@@ -646,6 +650,7 @@ export async function cancelBooking(id: number, reason: string): Promise<Booking
     ]);
     await writeEvent(client, bookingId, "cancelled", cancelReason);
     await client.query("COMMIT");
+    requestSheetsSync();
     return { bookingId };
   } catch (error) {
     await client.query("ROLLBACK");
@@ -719,6 +724,7 @@ export async function transferBooking(id: number, sessionId: number): Promise<Bo
       await client.query("UPDATE bookings SET session_id = $1 WHERE id = $2", [target.id, bookingId]);
       await writeEvent(client, bookingId, "transferred", `${booking.session_id}->${target.id}`);
       await client.query("COMMIT");
+      requestSheetsSync();
       return { bookingId };
     }
     throw new Error("Не удалось заблокировать заявку для переноса");
@@ -791,6 +797,7 @@ export async function changeBookingCar(
       );
       await writeEvent(client, bookingId, "car_changed");
       await client.query("COMMIT");
+      requestSheetsSync();
       return { bookingId };
     }
     throw new Error("Не удалось заблокировать заявку для смены машины");
@@ -851,6 +858,7 @@ export async function updateBookingDetails(
     ]);
     await writeEvent(client, bookingId, "details_updated");
     await client.query("COMMIT");
+    requestSheetsSync();
     return { bookingId };
   } catch (error) {
     await client.query("ROLLBACK");

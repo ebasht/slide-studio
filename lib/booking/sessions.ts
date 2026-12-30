@@ -1,6 +1,7 @@
 import { io } from "next/cache";
 import type { Pool, PoolClient } from "pg";
 import { ensureDb } from "@/lib/db";
+import { requestSheetsSync } from "@/lib/sheets/sync";
 import {
   activeStatuses,
   canEditSession,
@@ -369,6 +370,7 @@ export async function updateSession(input: UpdateSessionInput): Promise<{ error?
       [parsed.venue, parsed.date, parsed.startTime, parsed.endTime, parsed.capacity, input.id],
     );
     await client.query("COMMIT");
+    requestSheetsSync();
     return {};
   } catch (error) {
     await client.query("ROLLBACK");
@@ -423,6 +425,7 @@ export async function cancelSession(id: number): Promise<CancelSessionResult> {
       );
     }
     await client.query("COMMIT");
+    if (cancelledBookingIds.length > 0) requestSheetsSync();
     return { cancelledBookingIds };
   } catch (error) {
     await client.query("ROLLBACK");
