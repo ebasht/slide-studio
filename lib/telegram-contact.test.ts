@@ -12,7 +12,6 @@ test("accepts a nick or a t.me link", () => {
   ]) {
     assert.deepEqual(parseTelegramContact(value), {
       href: "https://t.me/slide_studio",
-      label: "Telegram: @slide_studio",
       nick: "slide_studio",
     });
   }
@@ -21,7 +20,6 @@ test("accepts a nick or a t.me link", () => {
 test("accepts a phone or invite link without showing a nick", () => {
   assert.deepEqual(parseTelegramContact("https://t.me/+79990000000"), {
     href: "https://t.me/+79990000000",
-    label: "Telegram",
     nick: null,
   });
 });

@@ -1,6 +1,5 @@
 export type TelegramContact = {
   href: string;
-  label: string;
   nick: string | null;
 };
 
@@ -15,10 +14,10 @@ export function parseTelegramContact(value: string | null | undefined): Telegram
   const target = isLink ? raw.replace(LINK_PREFIX, "").replace(/\/+$/, "") : raw.replace(/^@/, "");
 
   if (NICK.test(target)) {
-    return { href: `https://t.me/${target}`, label: `Telegram: @${target}`, nick: target };
+    return { href: `https://t.me/${target}`, nick: target };
   }
   if (isLink && PRIVATE_LINK.test(target)) {
-    return { href: `https://t.me/${target}`, label: "Telegram", nick: null };
+    return { href: `https://t.me/${target}`, nick: null };
   }
   return null;
 }
