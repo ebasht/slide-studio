@@ -60,6 +60,7 @@ npm run build
 Скопируйте `.env.example` в `.env` и заполните значения.
 
 - `SITE_URL` — публичный адрес сайта
+- `TELEGRAM_CONTACT` — Telegram-контакт в шапке и подвале сайта: `@ник` или ссылка `https://t.me/...`. Если пусто, контакт скрыт. Читается при запуске, пересборка не нужна
 - `DATABASE_URL` — строка подключения к Postgres
 - `ADMIN_USER`, `ADMIN_PASSWORD` — вход в админку
 - `AUTH_SECRET` — секрет cookie админки
