@@ -3,11 +3,10 @@ import Link from "next/link";
 import { io } from "next/cache";
 import { JsonLd } from "@/components/json-ld";
 import { ScheduleFromDb } from "@/components/schedule-from-db";
-import { ScheduleVenueTabs } from "@/components/schedule-venue-tabs";
+import { PUBLIC_BOOKING_VENUE as venue } from "@/lib/booking/rules";
 import {
   publicScheduleRange,
   resolveScheduleMonthOffset,
-  resolveScheduleVenue,
   schedulePageHref,
 } from "@/lib/booking/week";
 import { breadcrumbGraph } from "@/lib/json-ld";
@@ -16,26 +15,24 @@ import { pageMetadata } from "@/lib/seo";
 
 export const metadata = pageMetadata({
   title: "Расписание занятий",
-  description: "Групповые тренировки на Дмитровском полигоне и индивидуальные занятия в Дзержинском.",
+  description: "Групповые тренировки на Дмитровском полигоне.",
   path: "/schedule",
 });
 
 async function ScheduleMonth({
   searchParams,
 }: {
-  searchParams: Promise<{ month?: string; venue?: string }>;
+  searchParams: Promise<{ month?: string }>;
 }) {
   const params = await searchParams;
   await io();
   const monthOffset = resolveScheduleMonthOffset(params.month);
-  const venue = resolveScheduleVenue(params.venue);
   const range = publicScheduleRange(monthOffset);
   const nextMonth = monthOffset + 1;
   const prevMonth = monthOffset - 1;
 
   return (
     <>
-      <ScheduleVenueTabs path="/schedule" month={monthOffset} venue={venue} />
       <div className="schedule-month-nav">
         {monthOffset > 0 ? (
           <Link
@@ -60,7 +57,7 @@ async function ScheduleMonth({
           </span>
         </Link>
       </div>
-      <ScheduleFromDb monthOffset={monthOffset} venue={venue} />
+      <ScheduleFromDb monthOffset={monthOffset} />
     </>
   );
 }
@@ -68,7 +65,7 @@ async function ScheduleMonth({
 export default function SchedulePage({
   searchParams,
 }: {
-  searchParams: Promise<{ month?: string; venue?: string }>;
+  searchParams: Promise<{ month?: string }>;
 }) {
   return (
     <section className="shell section schedule-page">
@@ -87,7 +84,7 @@ export default function SchedulePage({
           <br />
           занятий
         </h1>
-        <p>Открытые занятия на полигоне и в Дзержинском. Выберите дату и запишитесь.</p>
+        <p>Открытые занятия на Дмитровском автополигоне. Выберите дату и запишитесь.</p>
       </div>
       <Suspense fallback={<p>Загружаем расписание…</p>}>
         <ScheduleMonth searchParams={searchParams} />

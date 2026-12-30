@@ -1,7 +1,13 @@
 import { io } from "next/cache";
 import type { Pool, PoolClient } from "pg";
 import { ensureDb } from "@/lib/db";
-import { activeStatuses, canEditSession, occupiedSeatCount, remainingSeats } from "@/lib/booking/rules";
+import {
+  activeStatuses,
+  canEditSession,
+  isPublicBookingVenue,
+  occupiedSeatCount,
+  remainingSeats,
+} from "@/lib/booking/rules";
 import { sessionHasEnded, sessionsOverlap } from "@/lib/booking/time";
 import type { BookingStatus, SessionSlot, SessionStatus, Venue } from "@/lib/booking/types";
 
@@ -217,6 +223,12 @@ export async function listOpenPublicSessions(range?: {
       };
     })
     .filter((session) => !session.ended);
+}
+
+// Sessions visitors can see and book on the site.
+export async function listSiteSessions(range?: { from: string; to: string }): Promise<PublicSession[]> {
+  const sessions = await listOpenPublicSessions(range);
+  return sessions.filter((session) => isPublicBookingVenue(session.venue));
 }
 
 export async function listAdminSessions(range: { from: string; to: string }): Promise<AdminSession[]> {

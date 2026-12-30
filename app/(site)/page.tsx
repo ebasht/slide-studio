@@ -8,8 +8,6 @@ import { JsonLd } from "@/components/json-ld";
 import { Lesson } from "@/components/lesson";
 import { ProgramGrid } from "@/components/program-card";
 import { ScheduleFromDb } from "@/components/schedule-from-db";
-import { ScheduleVenueTabs } from "@/components/schedule-venue-tabs";
-import { resolveScheduleVenue } from "@/lib/booking/week";
 import { faq, gallery, reviews, team } from "@/content/site";
 import { faqGraph } from "@/lib/json-ld";
 import { DEFAULT_DESCRIPTION, pageMetadata } from "@/lib/seo";
@@ -19,26 +17,7 @@ export const metadata: Metadata = pageMetadata({
   path: "/",
 });
 
-async function HomeSchedule({
-  searchParams,
-}: {
-  searchParams: Promise<{ venue?: string }>;
-}) {
-  const params = await searchParams;
-  const venue = resolveScheduleVenue(params.venue);
-  return (
-    <>
-      <ScheduleVenueTabs path="/" venue={venue} />
-      <ScheduleFromDb compact venue={venue} />
-    </>
-  );
-}
-
-export default function HomePage({
-  searchParams,
-}: {
-  searchParams: Promise<{ venue?: string }>;
-}) {
+export default function HomePage() {
   return (
     <>
       <JsonLd data={faqGraph()} />
@@ -110,7 +89,7 @@ export default function HomePage({
           </Link>
         </div>
         <Suspense fallback={<p>Загружаем расписание…</p>}>
-          <HomeSchedule searchParams={searchParams} />
+          <ScheduleFromDb compact />
         </Suspense>
       </section>
       <Lesson />

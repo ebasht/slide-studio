@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { ensureDb } from "@/lib/db";
 import { remainingSeats } from "./rules.ts";
-import { submitBookingAction } from "../../app/booking/actions.ts";
+import { listBookingSessionsAction, submitBookingAction } from "../../app/booking/actions.ts";
 import { setPublicBookingTestClient } from "./test-request.ts";
 import {
   approveBooking,
@@ -16,7 +16,7 @@ import {
   transferBooking,
 } from "./bookings.ts";
 import { listFreeCarsForSession, listRentableCars } from "./fleet.ts";
-import { createSession, listOpenPublicSessions, updateSession } from "./sessions.ts";
+import { createSession, listOpenPublicSessions, listSiteSessions, updateSession } from "./sessions.ts";
 import { createStudent, normalizePhone, studentVisitCount, upsertStudent } from "./students.ts";
 
 const TEST_DATE_PREFIX = "2099-06-";
@@ -120,7 +120,7 @@ async function createTestSession({
   startTime = "21:00",
   endTime = "23:00",
   capacity = 3,
-  venue = "dzerzhinsky" as const,
+  venue = "dmitrov" as const,
 }: {
   date: string;
   startTime?: string;
@@ -311,7 +311,7 @@ test("createSiteBooking rejects a cancelled or ended session", async () => {
 
   const ended = await db.query<{ id: number }>(
     `INSERT INTO sessions (venue, date, start_time, end_time, capacity, status)
-     VALUES ('dzerzhinsky', '2020-01-01', '21:00', '23:00', 3, 'open')
+     VALUES ('dmitrov', '2020-01-01', '21:00', '23:00', 3, 'open')
      RETURNING id`,
   );
   const endedId = ended.rows[0].id;
@@ -321,6 +321,25 @@ test("createSiteBooking rejects a cancelled or ended session", async () => {
   } finally {
     await db.query("DELETE FROM sessions WHERE id = $1", [endedId]);
   }
+});
+
+test("dzerzhinsky sessions are closed for site booking and open in admin", async () => {
+  const closedId = await createTestSession({ date: `${TEST_DATE_PREFIX}25`, venue: "dzerzhinsky" });
+  const openId = await createTestSession({ date: `${TEST_DATE_PREFIX}25`, venue: "dmitrov" });
+
+  for (const list of [await listSiteSessions(), await listBookingSessionsAction()]) {
+    assert.equal(list.some((session) => session.id === closedId), false);
+    assert.equal(list.some((session) => session.id === openId), true);
+  }
+  assert.equal((await publicSession(closedId)).venue, "dzerzhinsky");
+
+  assert.deepEqual(await createSiteBooking(ownCarInput(closedId)), {
+    error: "Запись на эту площадку через сайт недоступна",
+  });
+  assert.equal(await activeCount(closedId), 0);
+
+  const admin = await createAdminBooking(ownCarInput(closedId));
+  assert.equal("bookingId" in admin, true);
 });
 
 function uniqueRussianSubscriber() {
@@ -341,21 +360,21 @@ test("createSiteBooking rejects a rental car taken on an overlapping session", a
 
   const morningId = await createTestSession({
     date: `${TEST_DATE_PREFIX}05`,
-    venue: "dmitrov",
+    venue: "dzerzhinsky",
     startTime: "10:00",
     endTime: "15:00",
     capacity: 9,
   });
   const overlapId = await createTestSession({
     date: `${TEST_DATE_PREFIX}05`,
-    venue: "dzerzhinsky",
+    venue: "dmitrov",
     startTime: "14:00",
     endTime: "16:00",
     capacity: 3,
   });
   const eveningId = await createTestSession({
     date: `${TEST_DATE_PREFIX}05`,
-    venue: "dzerzhinsky",
+    venue: "dmitrov",
     startTime: "21:00",
     endTime: "23:00",
     capacity: 3,
@@ -405,8 +424,7 @@ test("two concurrent overlapping rental approvals cannot both take the same car"
     capacity: 9,
   });
   const overlapId = await createTestSession({
-    date: `${TEST_DATE_PREFIX}09`,
-    venue: "dzerzhinsky",
+    date: `${TEST_DATE_PREFIX}26`,
     startTime: "14:00",
     endTime: "16:00",
     capacity: 3,
@@ -424,6 +442,12 @@ test("two concurrent overlapping rental approvals cannot both take the same car"
   const morning = await createSiteBooking(rentalInput(morningId));
   const overlap = await createSiteBooking(rentalInput(overlapId));
   assert.ok("bookingId" in morning && "bookingId" in overlap);
+  // A pending booking on the other venue, as left from before site booking there closed.
+  const db = await ensureDb();
+  await db.query("UPDATE sessions SET venue = 'dzerzhinsky', date = $2 WHERE id = $1", [
+    overlapId,
+    `${TEST_DATE_PREFIX}09`,
+  ]);
 
   const results = await Promise.all([approveBooking(morning.bookingId), approveBooking(overlap.bookingId)]);
   assert.equal(results.filter((result) => !result.error).length, 1);
@@ -764,7 +788,7 @@ test("approveBooking keeps the booking pending when the session is full", async 
 
   const raised = await updateSession({
     id: sessionId,
-    venue: "dzerzhinsky",
+    venue: "dmitrov",
     date,
     startTime: "21:00",
     endTime: "23:00",

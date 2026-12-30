@@ -107,7 +107,7 @@ async function createTestSession({
   startTime = "21:00",
   endTime = "23:00",
   capacity = 3,
-  venue = "dzerzhinsky" as const,
+  venue = "dmitrov" as const,
 }: {
   date: string;
   startTime?: string;
@@ -228,7 +228,7 @@ test("delete is refused when a pending booking references the car", async () => 
   const carId = await createTestCar();
   const sessionId = await createTestSession({
     date: `${TEST_DATE_PREFIX}02`,
-    venue: "dzerzhinsky",
+    venue: "dmitrov",
     startTime: "21:00",
     endTime: "23:00",
     capacity: 3,

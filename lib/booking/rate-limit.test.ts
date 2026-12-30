@@ -46,7 +46,7 @@ function loadEnvFile() {
 loadEnvFile();
 
 const TEST_IP_PREFIX = "rate-test-";
-const TEST_DATE_PREFIX = "2099-09-";
+const TEST_DATE_PREFIX = "2099-07-";
 const TEST_PHONE_PREFIX = "rate-test-";
 
 function uniqueClient() {
@@ -91,7 +91,7 @@ async function cleanupRateRows() {
 
 async function createTestSession(date: string, capacity = 9) {
   const created = await createSession({
-    venue: "dzerzhinsky",
+    venue: "dmitrov",
     date,
     startTime: "21:00",
     endTime: "23:00",
@@ -101,7 +101,7 @@ async function createTestSession(date: string, capacity = 9) {
   const db = await ensureDb();
   const result = await db.query<{ id: number }>(
     `SELECT id FROM sessions
-     WHERE venue = 'dzerzhinsky' AND date = $1
+     WHERE venue = 'dmitrov' AND date = $1
      ORDER BY id DESC
      LIMIT 1`,
     [date],

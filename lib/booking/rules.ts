@@ -1,5 +1,12 @@
 import { sessionsOverlap } from "./time";
-import type { BookingStatus, SessionSlot } from "./types";
+import type { BookingStatus, SessionSlot, Venue } from "./types";
+
+// Visitors can book only this venue on the site. Staff can still book any venue in admin.
+export const PUBLIC_BOOKING_VENUE: Venue = "dmitrov";
+
+export function isPublicBookingVenue(venue: Venue) {
+  return venue === PUBLIC_BOOKING_VENUE;
+}
 
 // A booking takes a seat and a rental car only once staff approve it.
 const OCCUPYING: BookingStatus[] = ["confirmed"];

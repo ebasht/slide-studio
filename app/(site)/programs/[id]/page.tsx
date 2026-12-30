@@ -8,6 +8,7 @@ import { ProgramPhoto } from "@/components/program-photo";
 import { Lesson } from "@/components/lesson";
 import { ProgramGrid } from "@/components/program-card";
 import { getProgram, programs } from "@/content/site";
+import { isPublicBookingVenue } from "@/lib/booking/rules";
 import { breadcrumbGraph } from "@/lib/json-ld";
 import { pageMetadata } from "@/lib/seo";
 
@@ -35,6 +36,7 @@ export default async function ProgramPage({ params }: ProgramPageProps) {
   const program = getProgram(id);
   if (!program) notFound();
 
+  const bookable = isPublicBookingVenue(program.locationId);
   const related = programs.filter((item) => item.id !== program.id);
 
   return (
@@ -60,9 +62,15 @@ export default async function ProgramPage({ params }: ProgramPageProps) {
             </p>
             <h1>{program.title}</h1>
             <p>{program.intro}</p>
-            <BookButton className="button button-accent">
-              Уточнить даты <Arrow />
-            </BookButton>
+            {bookable ? (
+              <BookButton className="button button-accent">
+                Уточнить даты <Arrow />
+              </BookButton>
+            ) : (
+              <a className="button button-accent" href="#contacts">
+                Уточнить даты <Arrow />
+              </a>
+            )}
           </div>
           <div className="detail-media">
             <ProgramPhoto
@@ -107,7 +115,7 @@ export default async function ProgramPage({ params }: ProgramPageProps) {
           ))}
         </ol>
       </section>
-      <Lesson />
+      <Lesson bookable={bookable} />
       <section className="shell section related">
         <div className="section-head">
           <h2>Другая программа</h2>

@@ -1,7 +1,7 @@
 import { BookButton } from "@/components/booking";
 import { Arrow } from "@/components/arrow";
 
-export function Lesson() {
+export function Lesson({ bookable = true }: { bookable?: boolean }) {
   return (
     <section className="lesson" id="lesson">
       <div className="shell lesson-inner">
@@ -24,9 +24,15 @@ export function Lesson() {
             <p>Обсуждаем, что получилось и над чем стоит поработать дальше.</p>
           </li>
         </ol>
-        <BookButton className="button button-accent">
-          Уточнить даты <Arrow />
-        </BookButton>
+        {bookable ? (
+          <BookButton className="button button-accent">
+            Уточнить даты <Arrow />
+          </BookButton>
+        ) : (
+          <a className="button button-accent" href="#contacts">
+            Уточнить даты <Arrow />
+          </a>
+        )}
       </div>
     </section>
   );

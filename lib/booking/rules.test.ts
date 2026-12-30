@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   canEditSession,
   carIsTaken,
+  isPublicBookingVenue,
   occupiedSeatCount,
   remainingSeats,
   sessionIsFull,
@@ -51,4 +52,9 @@ test("rental car is taken on an overlapping session", () => {
 
   const pending = [{ sessionId: 1, fleetCarId: 7, status: "pending" as const }];
   assert.equal(carIsTaken({ carId: 7, target: sessions[1], sessions, bookings: pending }), false);
+});
+
+test("site booking is open only for dmitrov", () => {
+  assert.equal(isPublicBookingVenue("dmitrov"), true);
+  assert.equal(isPublicBookingVenue("dzerzhinsky"), false);
 });

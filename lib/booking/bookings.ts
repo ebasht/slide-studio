@@ -1,7 +1,13 @@
 import { io } from "next/cache";
 import type { PoolClient } from "pg";
 import { ensureDb } from "@/lib/db";
-import { activeStatuses, carIsTaken, occupyingStatuses, sessionIsFull } from "@/lib/booking/rules";
+import {
+  activeStatuses,
+  carIsTaken,
+  isPublicBookingVenue,
+  occupyingStatuses,
+  sessionIsFull,
+} from "@/lib/booking/rules";
 import { normalizeTelegramNick } from "@/lib/booking/contact-format";
 import { normalizePhone, upsertStudentRow } from "@/lib/booking/students";
 import { sessionHasEnded } from "@/lib/booking/time";
@@ -50,6 +56,7 @@ const SESSION_ERROR = "Укажите занятие";
 const SESSION_MISSING_ERROR = "Занятие не найдено";
 const SESSION_CANCELLED_ERROR = "Занятие отменено";
 const SESSION_ENDED_ERROR = "Занятие уже прошло";
+const VENUE_CLOSED_ERROR = "Запись на эту площадку через сайт недоступна";
 const SESSION_FULL_ERROR = "На это занятие мест нет";
 const CAR_MODE_ERROR = "Выберите свою машину или аренду";
 const OWN_CAR_ERROR = "Укажите марку, модель и госномер";
@@ -229,6 +236,10 @@ async function createBooking(
     if (sessionHasEnded(session)) {
       await client.query("ROLLBACK");
       return { error: SESSION_ENDED_ERROR };
+    }
+    if (write.source === "site" && !isPublicBookingVenue(session.venue)) {
+      await client.query("ROLLBACK");
+      return { error: VENUE_CLOSED_ERROR };
     }
 
     const adminUnlimited = write.source === "admin" && session.capacity === 0;

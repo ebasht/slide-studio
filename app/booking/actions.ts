@@ -9,7 +9,7 @@ import {
   inspectPublicBookingForm,
   readPublicBookingClient,
 } from "@/lib/booking/rate-limit";
-import { listOpenPublicSessions, type BookingSessionOption } from "@/lib/booking/sessions";
+import { listSiteSessions, type BookingSessionOption } from "@/lib/booking/sessions";
 import { notifyBookingEvent } from "@/lib/notify/dispatch";
 
 function readText(formData: FormData, key: string) {
@@ -78,7 +78,7 @@ export async function listFreeCarsAction(sessionId: number): Promise<FleetCar[]>
 }
 
 export async function listBookingSessionsAction(): Promise<BookingSessionOption[]> {
-  const sessions = await listOpenPublicSessions();
+  const sessions = await listSiteSessions();
   return sessions.map((session) => ({
     id: session.id,
     venue: session.venue,
