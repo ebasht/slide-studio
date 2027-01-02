@@ -63,6 +63,7 @@ export function studentBookingEmail(booking: BookingEmailData, event: BookingEma
   ];
   if (event === "received") {
     lines.push("Дождитесь подтверждения от школы.");
+    lines.push("Ознакомьтесь с программой и ценами во вложении.");
   }
   if (event === "rejected" && booking.rejectReason?.trim()) {
     lines.push(`Причина: ${booking.rejectReason.trim()}`);

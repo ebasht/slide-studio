@@ -2,6 +2,9 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  outputFileTracingIncludes: {
+    "/*": ["./content/program_january27.docx"],
+  },
   cacheComponents: true,
   partialPrefetching: true,
   images: {

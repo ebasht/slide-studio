@@ -9,6 +9,7 @@ import type { BookingSource, BookingStatus, CarMode, Venue } from "@/lib/booking
 import { emailEnabled, isValidEmail, readEmailConfig } from "@/lib/notify/email-config";
 import { createEmailProvider, type EmailMessage } from "@/lib/notify/email-provider";
 import { adminReceivedEmail, studentBookingEmail, type BookingEmailData } from "@/lib/notify/email-templates";
+import { loadProgramAttachment } from "@/lib/notify/program-attachment";
 import {
   STUDENT_TELEGRAM_NOT_FOUND,
   schoolTelegramConfigured,
@@ -123,6 +124,7 @@ function studentMessage(booking: BookingNotifyRow, event: NotifyEvent) {
   ];
   if (event === "received") {
     lines.push("Дождитесь подтверждения от школы.");
+    lines.push("Описание программы и цены на занятие отправлены на почту.");
   }
   if (event === "rejected" && booking.reject_reason?.trim()) {
     lines.push(`Причина: ${booking.reject_reason.trim()}`);
@@ -310,6 +312,9 @@ async function deliverEmail(
       ? (config.enabled ? config.admin : process.env.EMAIL_ADMIN?.trim() ?? "")
       : booking.email.trim();
 
+  const attachments =
+    channel === "email" && event === "received" ? [loadProgramAttachment()] : undefined;
+
   await withNotifyTimeout(
     sendEmail(
       {
@@ -317,6 +322,7 @@ async function deliverEmail(
         subject: content.subject,
         text: content.text,
         html: content.html,
+        ...(attachments ? { attachments } : {}),
       },
       senders,
     ),

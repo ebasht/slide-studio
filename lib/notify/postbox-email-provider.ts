@@ -28,6 +28,15 @@ export class PostboxEmailProvider implements EmailProvider {
   }
 
   async send(message: EmailMessage): Promise<EmailSendResult> {
+    const attachments = message.attachments?.length
+      ? message.attachments.map((attachment) => ({
+          FileName: attachment.filename,
+          RawContent: attachment.content,
+          ContentType: attachment.contentType,
+          ContentDisposition: "ATTACHMENT" as const,
+        }))
+      : undefined;
+
     const command = new SendEmailCommand({
       FromEmailAddress: this.config.fromAddress,
       Destination: {
@@ -50,6 +59,7 @@ export class PostboxEmailProvider implements EmailProvider {
               Data: message.html,
             },
           },
+          ...(attachments ? { Attachments: attachments } : {}),
         },
       },
     });

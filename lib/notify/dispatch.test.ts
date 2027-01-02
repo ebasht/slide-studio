@@ -150,7 +150,13 @@ async function createTestSession(date: string, capacity = 3) {
 type FakeLog = {
   students: { nick: string; phone: string; message: string }[];
   staff: { bookingId: number; text: string }[];
-  emails: { to: string; subject: string; text: string; html: string }[];
+  emails: {
+    to: string;
+    subject: string;
+    text: string;
+    html: string;
+    attachments?: { filename: string; contentType: string; content: Uint8Array }[];
+  }[];
 };
 
 function fakeSenders(options?: {
@@ -252,6 +258,16 @@ test("notifyBookingEvent sends student telegram, plus staff for site received", 
   assert.equal(Boolean(log.students[0]?.phone), true);
   assert.equal(log.emails.some((mail) => mail.subject === "Заявка принята"), true);
   assert.equal(log.emails.some((mail) => mail.subject.startsWith("Новая заявка #")), true);
+  const studentMail = log.emails.find((mail) => mail.subject === "Заявка принята");
+  const adminMail = log.emails.find((mail) => mail.subject.startsWith("Новая заявка #"));
+  assert.equal(studentMail?.attachments?.length, 1);
+  assert.equal(studentMail?.attachments?.[0]?.filename, "program_january27.docx");
+  assert.equal((studentMail?.attachments?.[0]?.content.byteLength ?? 0) > 0, true);
+  assert.equal(adminMail?.attachments, undefined);
+  assert.match(studentMail?.text ?? "", /Ознакомьтесь с программой и ценами во вложении/);
+  assert.doesNotMatch(adminMail?.text ?? "", /Ознакомьтесь с программой и ценами во вложении/);
+  assert.match(log.students[0]?.message ?? "", /Описание программы и цены на занятие отправлены на почту/);
+  assert.doesNotMatch(log.staff[0]?.text ?? "", /Описание программы и цены на занятие отправлены на почту/);
   assert.match(log.staff[0]?.text ?? "", new RegExp(`#${created.bookingId}`));
   assert.match(log.staff[0]?.text ?? "", /ФИО: Иван Иванов/);
   assert.match(log.staff[0]?.text ?? "", /Машина: ВАЗ 2107, А111АА777/);
@@ -382,6 +398,12 @@ test("staff bot is not sent for admin bookings or later events", async () => {
   assert.equal(adminNotify.log.staff.length, 0);
   assert.equal(adminNotify.log.emails.length, 1);
   assert.equal(adminNotify.log.emails[0]?.subject, "Заявка одобрена");
+  assert.equal(adminNotify.log.emails[0]?.attachments, undefined);
+  assert.doesNotMatch(adminNotify.log.emails[0]?.text ?? "", /Ознакомьтесь с программой и ценами во вложении/);
+  assert.doesNotMatch(
+    adminNotify.log.students[0]?.message ?? "",
+    /Описание программы и цены на занятие отправлены на почту/,
+  );
 
   const siteCreated = await createSiteBooking(ownCarInput(sessionId));
   assert.equal("bookingId" in siteCreated, true);
@@ -706,7 +728,9 @@ test("failed student email is listed and retried", async () => {
 
   const retry = fakeSenders();
   await retryFailedNotifications(created.bookingId, retry.senders);
-  assert.equal(retry.log.emails.some((mail) => mail.subject === "Заявка принята"), true);
+  const retried = retry.log.emails.find((mail) => mail.subject === "Заявка принята");
+  assert.equal(Boolean(retried), true);
+  assert.equal(retried?.attachments?.[0]?.filename, "program_january27.docx");
 
   const afterRetry = await listFailedNotifications([created.bookingId]);
   const remaining = afterRetry.get(created.bookingId) ?? [];

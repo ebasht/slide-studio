@@ -24,7 +24,9 @@ test("student received email asks to wait for school confirmation", () => {
   assert.equal(mail.subject, "Заявка принята");
   assert.match(mail.text, /Заявка #42/);
   assert.match(mail.text, /Дождитесь подтверждения от школы/);
+  assert.match(mail.text, /Ознакомьтесь с программой и ценами во вложении/);
   assert.match(mail.html, /Заявка #42/);
+  assert.match(mail.html, /Ознакомьтесь с программой и ценами во вложении/);
   assert.match(mail.html, /ВАЗ &lt;2107&gt; &amp; А111АА777/);
   assert.doesNotMatch(mail.html, /ВАЗ <2107>/);
 });
@@ -34,6 +36,7 @@ test("student approved email uses the event subject", () => {
   assert.equal(mail.subject, "Заявка одобрена");
   assert.match(mail.text, /ВАЗ <2107> & А111АА777/);
   assert.doesNotMatch(mail.text, /Дождитесь подтверждения от школы/);
+  assert.doesNotMatch(mail.text, /Ознакомьтесь с программой и ценами во вложении/);
 });
 
 test("student rejected email includes the reject reason", () => {
