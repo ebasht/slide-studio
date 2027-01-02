@@ -3,12 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { createSiteBooking } from "@/lib/booking/bookings";
 import { listFreeCarsForSession, type FleetCar } from "@/lib/booking/fleet";
-import {
-  beginPublicBookingSubmit,
-  finishPublicBookingSubmit,
-  inspectPublicBookingForm,
-  readPublicBookingClient,
-} from "@/lib/booking/rate-limit";
+import { beginPublicBookingSubmit, readPublicBookingClient } from "@/lib/booking/rate-limit";
 import { listSiteSessions, type BookingSessionOption } from "@/lib/booking/sessions";
 import { notifyBookingEvent } from "@/lib/notify/dispatch";
 
@@ -34,9 +29,6 @@ export async function submitBookingAction(
   const limited = await beginPublicBookingSubmit(client);
   if (limited.error) return { error: limited.error };
 
-  const hidden = inspectPublicBookingForm(formData);
-  if (hidden.error) return { error: hidden.error };
-
   const sessionId = Number(readText(formData, "sessionId") || readText(formData, "session"));
   const fleetCarId = readOptionalId(formData, "fleetCarId");
   const result = await createSiteBooking({
@@ -58,7 +50,6 @@ export async function submitBookingAction(
     return { error: result.error };
   }
 
-  await finishPublicBookingSubmit(client);
   await notifyBookingEvent(result.bookingId, "received");
   revalidatePath("/");
   revalidatePath("/schedule");

@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useActionState, useEffect, useRef, useState, type FormEvent } from "react";
+import { useActionState, useEffect, useRef, useState } from "react";
 import { ensureBookingClientAction, listFreeCarsAction, submitBookingFormAction } from "@/app/booking/actions";
 import { PhoneInput, TelegramNickInput } from "@/components/contact-inputs";
 import { SessionPicker } from "@/components/session-picker";
@@ -55,30 +55,12 @@ export function BookingFlow({
   const [ownPlate, setOwnPlate] = useState("");
   const [comment, setComment] = useState("");
   const [state, formAction, pending] = useActionState(submitBookingFormAction, initialState);
-  const formStartedAt = useRef(0);
   const carsRequestId = useRef(0);
   const carsSessionId = useRef<number | null>(initialSession?.id ?? null);
 
   useEffect(() => {
     void ensureBookingClientAction();
   }, []);
-
-  useEffect(() => {
-    if (selectedId != null && !pickerOpen && formStartedAt.current === 0) {
-      formStartedAt.current = Date.now();
-    }
-  }, [selectedId, pickerOpen]);
-
-  function markFormStarted() {
-    formStartedAt.current = Date.now();
-  }
-
-  function stampFormStart(event: FormEvent<HTMLFormElement>) {
-    const input = event.currentTarget.elements.namedItem("formStartedAt");
-    if (input instanceof HTMLInputElement && formStartedAt.current > 0) {
-      input.value = String(formStartedAt.current);
-    }
-  }
 
   const selected = selectedId == null ? null : (sessions.find((session) => session.id === selectedId) ?? null);
 
@@ -108,7 +90,6 @@ export function BookingFlow({
     if (!session || session.isFull) return;
     setSelectedId(sessionId);
     setPickerOpen(false);
-    markFormStarted();
     setFleetCarId(null);
     await loadCars(sessionId);
   }
@@ -116,7 +97,6 @@ export function BookingFlow({
   function closePicker() {
     if (selectedId == null) return;
     setPickerOpen(false);
-    markFormStarted();
   }
 
   if (state.bookingId) {
@@ -165,15 +145,10 @@ export function BookingFlow({
           className="booking-form"
           action={formAction}
           hidden={pickerOpen}
-          onSubmit={stampFormStart}
           onReset={(event) => event.preventDefault()}
         >
           <input type="hidden" name="sessionId" value={selected.id} />
           <input type="hidden" name="carMode" value={carMode} />
-          <input type="hidden" name="formStartedAt" defaultValue="" />
-          <div className="booking-hp" aria-hidden="true">
-            <input type="text" name="website" tabIndex={-1} autoComplete="off" defaultValue="" />
-          </div>
           {carMode === "rental" && fleetCarId ? <input type="hidden" name="fleetCarId" value={fleetCarId} /> : null}
 
           <p className="booking-pass-note">

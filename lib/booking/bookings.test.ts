@@ -646,8 +646,6 @@ function bookingForm(sessionId: number, overrides: Record<string, string> = {}) 
     ownModel: "2107",
     ownPlate: "А111АА777",
     consent: "on",
-    website: "",
-    formStartedAt: String(Date.now() - 5000),
     ...overrides,
   };
   for (const [key, value] of Object.entries(fields)) {

@@ -264,7 +264,6 @@ body:has(.cookie-banner) { padding-bottom: min(52vh, 360px); }
 .booking-change, .booking-pick { border-color: var(--line); background: var(--paper); }
 .booking-change:hover, .booking-pick:hover { border-color: var(--ink); background: var(--band); }
 .booking-form { display: grid; gap: 22px; max-width: 760px; }
-.booking-hp { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
 .booking-pass-note { margin: 0; color: var(--muted); font-size: 15px; line-height: 1.45; }
 .booking-form[hidden] { display: none; }
 .booking-picker-toolbar { display: flex; justify-content: flex-start; }

@@ -6,13 +6,8 @@ import { readPublicBookingTestClient } from "@/lib/booking/test-request";
 
 export const BOOKING_RATE_LIMIT_ERROR = "Слишком много попыток записи. Попробуйте позже.";
 export const BOOKING_CLIENT_COOKIE = "ss-booking-client";
-export const BOOKING_HONEYPOT_FIELD = "website";
-export const BOOKING_FORM_STARTED_FIELD = "formStartedAt";
-export const BOOKING_FORM_MIN_MS = 3000;
 
-const SUBMIT_OK_LIMIT = 3;
-const SUBMIT_OK_WINDOW = "24 hours";
-const SUBMIT_LIMIT = 5;
+const SUBMIT_LIMIT = 20;
 const SUBMIT_WINDOW = "10 minutes";
 
 export type BookingClient = {
@@ -30,8 +25,14 @@ export function bookingClientIp(headerStore: { get(name: string): string | null 
   return "unknown";
 }
 
+function hasKnownIp(client: BookingClient) {
+  return client.ip !== "unknown";
+}
+
 function lockKeys(client: BookingClient) {
-  return [`ip:${client.ip}`, `client:${client.clientId}`].sort();
+  const keys = [`client:${client.clientId}`];
+  if (hasKnownIp(client)) keys.push(`ip:${client.ip}`);
+  return keys.sort();
 }
 
 async function withClientLock<T>(client: BookingClient, run: (connection: PoolClient) => Promise<T>) {
@@ -60,19 +61,22 @@ async function countEvents(
   kind: string,
   window: string,
 ) {
-  const byIp = await connection.query<{ count: string }>(
-    `SELECT COUNT(*)::text AS count
-     FROM booking_rate_events
-     WHERE ip = $1 AND kind = $2 AND created_at > NOW() - $3::interval`,
-    [client.ip, kind, window],
-  );
   const byClient = await connection.query<{ count: string }>(
     `SELECT COUNT(*)::text AS count
      FROM booking_rate_events
      WHERE client_id = $1 AND kind = $2 AND created_at > NOW() - $3::interval`,
     [client.clientId, kind, window],
   );
-  return Math.max(Number(byIp.rows[0]?.count) || 0, Number(byClient.rows[0]?.count) || 0);
+  const clientCount = Number(byClient.rows[0]?.count) || 0;
+  if (!hasKnownIp(client)) return clientCount;
+
+  const byIp = await connection.query<{ count: string }>(
+    `SELECT COUNT(*)::text AS count
+     FROM booking_rate_events
+     WHERE ip = $1 AND kind = $2 AND created_at > NOW() - $3::interval`,
+    [client.ip, kind, window],
+  );
+  return Math.max(Number(byIp.rows[0]?.count) || 0, clientCount);
 }
 
 async function insertEvent(connection: PoolClient, client: BookingClient, kind: string) {
@@ -89,17 +93,7 @@ export async function beginPublicBookingSubmit(client: BookingClient): Promise<B
     if (submitCount >= SUBMIT_LIMIT) {
       return { error: BOOKING_RATE_LIMIT_ERROR };
     }
-    const successCount = await countEvents(connection, client, "submit_ok", SUBMIT_OK_WINDOW);
-    if (successCount >= SUBMIT_OK_LIMIT) {
-      return { error: BOOKING_RATE_LIMIT_ERROR };
-    }
     return {};
-  });
-}
-
-export async function finishPublicBookingSubmit(client: BookingClient) {
-  await withClientLock(client, async (connection) => {
-    await insertEvent(connection, client, "submit_ok");
   });
 }
 
@@ -126,16 +120,4 @@ export async function readPublicBookingClient(): Promise<BookingClient> {
   } catch {
     return { ip: "unknown", clientId: "unknown" };
   }
-}
-
-export function inspectPublicBookingForm(formData: FormData): BookingRateLimitResult {
-  const honeypot = String(formData.get(BOOKING_HONEYPOT_FIELD) ?? "").trim();
-  if (honeypot) return { error: BOOKING_RATE_LIMIT_ERROR };
-
-  const startedRaw = String(formData.get(BOOKING_FORM_STARTED_FIELD) ?? "").trim();
-  const startedAt = Number(startedRaw);
-  if (!Number.isFinite(startedAt) || Date.now() - startedAt < BOOKING_FORM_MIN_MS) {
-    return { error: BOOKING_RATE_LIMIT_ERROR };
-  }
-  return {};
 }

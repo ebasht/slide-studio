@@ -7,12 +7,9 @@ import { ensureDb } from "@/lib/db";
 import { createAdminBooking } from "./bookings.ts";
 import { createSession } from "./sessions.ts";
 import {
-  BOOKING_FORM_STARTED_FIELD,
-  BOOKING_HONEYPOT_FIELD,
   BOOKING_RATE_LIMIT_ERROR,
   beginPublicBookingSubmit,
   bookingClientIp,
-  finishPublicBookingSubmit,
 } from "./rate-limit.ts";
 import { setPublicBookingTestClient } from "./test-request.ts";
 
@@ -48,6 +45,8 @@ loadEnvFile();
 const TEST_IP_PREFIX = "rate-test-";
 const TEST_DATE_PREFIX = "2099-07-";
 const TEST_PHONE_PREFIX = "rate-test-";
+const UNKNOWN_CLIENT_IDS: string[] = [];
+const SUBMIT_LIMIT = 20;
 
 function uniqueClient() {
   return {
@@ -56,9 +55,20 @@ function uniqueClient() {
   };
 }
 
+function unknownIpClient() {
+  const clientId = randomUUID();
+  UNKNOWN_CLIENT_IDS.push(clientId);
+  return { ip: "unknown", clientId };
+}
+
 async function cleanupRateRows() {
   const db = await ensureDb();
   await db.query("DELETE FROM booking_rate_events WHERE ip LIKE $1", [`${TEST_IP_PREFIX}%`]);
+  if (UNKNOWN_CLIENT_IDS.length > 0) {
+    await db.query("DELETE FROM booking_rate_events WHERE ip = 'unknown' AND client_id = ANY($1::text[])", [
+      UNKNOWN_CLIENT_IDS,
+    ]);
+  }
   await db.query(
     `DELETE FROM booking_events
      WHERE booking_id IN (
@@ -124,8 +134,6 @@ function bookingForm(sessionId: number, overrides: Record<string, string> = {}) 
     ownModel: "2107",
     ownPlate: "А111АА777",
     consent: "on",
-    [BOOKING_HONEYPOT_FIELD]: "",
-    [BOOKING_FORM_STARTED_FIELD]: String(Date.now() - 5000),
     ...overrides,
   };
   for (const [key, value] of Object.entries(fields)) {
@@ -142,6 +150,13 @@ async function activeCount(sessionId: number) {
     [sessionId],
   );
   return Number(result.rows[0]?.count ?? 0);
+}
+
+async function fillSubmitLimit(client: { ip: string; clientId: string }) {
+  for (let i = 0; i < SUBMIT_LIMIT; i += 1) {
+    const result = await beginPublicBookingSubmit(client);
+    assert.equal(result.error, undefined);
+  }
 }
 
 before(async () => {
@@ -171,100 +186,93 @@ test("bookingClientIp falls back to unknown", () => {
   assert.equal(bookingClientIp(new Headers()), "unknown");
 });
 
-async function recordSuccessfulSubmit(client: { ip: string; clientId: string }) {
-  const started = await beginPublicBookingSubmit(client);
-  assert.equal(started.error, undefined);
-  await finishPublicBookingSubmit(client);
-}
-
-test("fourth successful site booking from the same IP is rejected", async () => {
+test("twentieth submit attempt from the same IP still passes", async () => {
   const client = uniqueClient();
-  await recordSuccessfulSubmit(client);
-  await recordSuccessfulSubmit({ ip: client.ip, clientId: randomUUID() });
-  await recordSuccessfulSubmit({ ip: client.ip, clientId: randomUUID() });
-
-  const fourth = await beginPublicBookingSubmit({ ip: client.ip, clientId: randomUUID() });
-  assert.equal(fourth.error, BOOKING_RATE_LIMIT_ERROR);
+  await fillSubmitLimit({ ip: client.ip, clientId: randomUUID() });
 });
 
-test("fourth successful site booking from the same cookie is rejected", async () => {
+test("twenty-first submit attempt from the same IP within 10 minutes is rejected", async () => {
   const client = uniqueClient();
-  await recordSuccessfulSubmit(client);
-  await recordSuccessfulSubmit({ ip: `${TEST_IP_PREFIX}${randomUUID()}`, clientId: client.clientId });
-  await recordSuccessfulSubmit({ ip: `${TEST_IP_PREFIX}${randomUUID()}`, clientId: client.clientId });
-
-  const fourth = await beginPublicBookingSubmit({
-    ip: `${TEST_IP_PREFIX}${randomUUID()}`,
-    clientId: client.clientId,
-  });
-  assert.equal(fourth.error, BOOKING_RATE_LIMIT_ERROR);
-});
-
-test("sixth submit attempt from the same IP within 10 minutes is rejected", async () => {
-  const client = uniqueClient();
-  for (let i = 0; i < 5; i += 1) {
+  for (let i = 0; i < SUBMIT_LIMIT; i += 1) {
     const result = await beginPublicBookingSubmit({ ip: client.ip, clientId: randomUUID() });
     assert.equal(result.error, undefined);
   }
-  const sixth = await beginPublicBookingSubmit({ ip: client.ip, clientId: randomUUID() });
-  assert.equal(sixth.error, BOOKING_RATE_LIMIT_ERROR);
+  const next = await beginPublicBookingSubmit({ ip: client.ip, clientId: randomUUID() });
+  assert.equal(next.error, BOOKING_RATE_LIMIT_ERROR);
 });
 
-test("different IPs and cookies are counted separately", async () => {
-  const first = uniqueClient();
-  const second = uniqueClient();
-  await recordSuccessfulSubmit(first);
-  await recordSuccessfulSubmit(first);
-  await recordSuccessfulSubmit(first);
-
-  const other = await beginPublicBookingSubmit(second);
-  assert.equal(other.error, undefined);
+test("twenty-first submit attempt from the same cookie within 10 minutes is rejected", async () => {
+  const client = uniqueClient();
+  for (let i = 0; i < SUBMIT_LIMIT; i += 1) {
+    const result = await beginPublicBookingSubmit({
+      ip: `${TEST_IP_PREFIX}${randomUUID()}`,
+      clientId: client.clientId,
+    });
+    assert.equal(result.error, undefined);
+  }
+  const next = await beginPublicBookingSubmit({
+    ip: `${TEST_IP_PREFIX}${randomUUID()}`,
+    clientId: client.clientId,
+  });
+  assert.equal(next.error, BOOKING_RATE_LIMIT_ERROR);
 });
 
-test("submitBookingAction rejects a filled honeypot and does not save a booking", async () => {
+test("successful site bookings are not capped at three per day", async () => {
   const client = uniqueClient();
   setPublicBookingTestClient(client);
-  const sessionId = await createTestSession(`${TEST_DATE_PREFIX}01`);
-  const result = await submitBookingAction(
-    bookingForm(sessionId, { [BOOKING_HONEYPOT_FIELD]: "https://spam.test" }),
-  );
-  assert.equal(result.error, BOOKING_RATE_LIMIT_ERROR);
-  assert.equal(result.bookingId, undefined);
-  assert.equal(await activeCount(sessionId), 0);
-});
-
-test("submitBookingAction rejects a form submitted faster than 3 seconds", async () => {
-  const client = uniqueClient();
-  setPublicBookingTestClient(client);
-  const sessionId = await createTestSession(`${TEST_DATE_PREFIX}02`);
-  const result = await submitBookingAction(
-    bookingForm(sessionId, { [BOOKING_FORM_STARTED_FIELD]: String(Date.now()) }),
-  );
-  assert.equal(result.error, BOOKING_RATE_LIMIT_ERROR);
-  assert.equal(await activeCount(sessionId), 0);
-});
-
-test("submitBookingAction rejects a fourth successful booking from the same client", async () => {
-  const client = uniqueClient();
-  setPublicBookingTestClient(client);
-  for (const day of ["03", "04", "05"]) {
+  for (const day of ["03", "04", "05", "06"]) {
     const sessionId = await createTestSession(`${TEST_DATE_PREFIX}${day}`);
     const result = await submitBookingAction(bookingForm(sessionId));
     assert.equal(result.error, undefined);
     assert.equal(typeof result.bookingId, "number");
   }
-  const sessionId = await createTestSession(`${TEST_DATE_PREFIX}06`);
-  const fourth = await submitBookingAction(bookingForm(sessionId));
-  assert.equal(fourth.error, BOOKING_RATE_LIMIT_ERROR);
-  assert.equal(await activeCount(sessionId), 0);
 });
 
-test("createAdminBooking still works after the public client hits the daily limit", async () => {
+test("different IPs and cookies are counted separately", async () => {
+  const first = uniqueClient();
+  const second = uniqueClient();
+  await fillSubmitLimit(first);
+
+  const other = await beginPublicBookingSubmit(second);
+  assert.equal(other.error, undefined);
+});
+
+test("unknown IP rate-limits only by cookie", async () => {
+  const first = unknownIpClient();
+  const second = unknownIpClient();
+  await fillSubmitLimit(first);
+
+  const blocked = await beginPublicBookingSubmit(first);
+  assert.equal(blocked.error, BOOKING_RATE_LIMIT_ERROR);
+
+  const other = await beginPublicBookingSubmit(second);
+  assert.equal(other.error, undefined);
+});
+
+test("submitBookingAction accepts a filled website field", async () => {
   const client = uniqueClient();
   setPublicBookingTestClient(client);
-  for (let i = 0; i < 3; i += 1) {
-    await recordSuccessfulSubmit(client);
-  }
+  const sessionId = await createTestSession(`${TEST_DATE_PREFIX}01`);
+  const result = await submitBookingAction(bookingForm(sessionId, { website: "https://spam.test" }));
+  assert.equal(result.error, undefined);
+  assert.equal(typeof result.bookingId, "number");
+  assert.equal(await activeCount(sessionId), 1);
+});
+
+test("submitBookingAction accepts a form submitted immediately", async () => {
+  const client = uniqueClient();
+  setPublicBookingTestClient(client);
+  const sessionId = await createTestSession(`${TEST_DATE_PREFIX}02`);
+  const result = await submitBookingAction(bookingForm(sessionId, { formStartedAt: String(Date.now()) }));
+  assert.equal(result.error, undefined);
+  assert.equal(typeof result.bookingId, "number");
+  assert.equal(await activeCount(sessionId), 1);
+});
+
+test("createAdminBooking still works after the public client hits the submit limit", async () => {
+  const client = uniqueClient();
+  setPublicBookingTestClient(client);
+  await fillSubmitLimit(client);
   const blocked = await beginPublicBookingSubmit(client);
   assert.equal(blocked.error, BOOKING_RATE_LIMIT_ERROR);
 
