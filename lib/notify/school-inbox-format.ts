@@ -7,22 +7,28 @@ export type SchoolInboxAuthor = {
   phone?: string | null;
 };
 
-export function schoolInboxAuthorLine(author: SchoolInboxAuthor) {
+function authorName(author: SchoolInboxAuthor) {
   const name = [author.firstName, author.lastName]
     .map((part) => String(part ?? "").trim())
     .filter(Boolean)
     .join(" ");
-  const parts = [name || "Клиент"];
+  return name || "Клиент";
+}
+
+function authorUsername(author: SchoolInboxAuthor) {
   const username = String(author.username ?? "")
     .trim()
     .replace(/^@/, "");
-  if (username) parts.push(`@${username}`);
-  const phone = formatRuPhoneInput(String(author.phone ?? ""));
-  if (phone) parts.push(phone);
-  return parts.join(" · ");
+  return username ? `@${username}` : "";
 }
 
-export function schoolInboxStaffText(authorLine: string, text?: string | null) {
+export function schoolInboxStaffText(author: SchoolInboxAuthor, text?: string | null) {
+  const lines = ["Сообщение клиента", `Имя: ${authorName(author)}`];
+  const username = authorUsername(author);
+  if (username) lines.push(`Ник: ${username}`);
+  const phone = formatRuPhoneInput(String(author.phone ?? ""));
+  if (phone) lines.push(`Телефон: ${phone}`);
   const body = String(text ?? "").trim();
-  return body ? `${authorLine}\n${body}` : authorLine;
+  if (body) lines.push("", body);
+  return lines.join("\n");
 }

@@ -1,23 +1,33 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { schoolInboxAuthorLine, schoolInboxStaffText } from "./school-inbox-format.ts";
+import { schoolInboxStaffText } from "./school-inbox-format.ts";
 
-test("author line joins name, nick, and phone when they are visible", () => {
+test("staff text labels the client and keeps the message on its own line", () => {
   assert.equal(
-    schoolInboxAuthorLine({
-      firstName: "Иван",
-      lastName: "Петров",
-      username: "ivan",
-      phone: "79161234567",
-    }),
-    "Иван Петров · @ivan · +7 (916) 123-45-67",
+    schoolInboxStaffText(
+      {
+        firstName: "Мой Номер Корпоративный Qiwi",
+        username: "test_sli_app",
+        phone: "79853838291",
+      },
+      "тест",
+    ),
+    [
+      "Сообщение клиента",
+      "Имя: Мой Номер Корпоративный Qiwi",
+      "Ник: @test_sli_app",
+      "Телефон: +7 (985) 383-82-91",
+      "",
+      "тест",
+    ].join("\n"),
   );
-  assert.equal(schoolInboxAuthorLine({ firstName: "Анна" }), "Анна");
-  assert.equal(schoolInboxAuthorLine({}), "Клиент");
 });
 
-test("staff text keeps the author line and the client text", () => {
-  assert.equal(schoolInboxStaffText("Анна", "Когда занятие?"), "Анна\nКогда занятие?");
-  assert.equal(schoolInboxStaffText("Анна", "  "), "Анна");
-  assert.equal(schoolInboxStaffText("Анна"), "Анна");
+test("staff text omits missing nick and phone and falls back to Клиент", () => {
+  assert.equal(
+    schoolInboxStaffText({ firstName: "Анна" }, "Когда занятие?"),
+    ["Сообщение клиента", "Имя: Анна", "", "Когда занятие?"].join("\n"),
+  );
+  assert.equal(schoolInboxStaffText({}, "  "), ["Сообщение клиента", "Имя: Клиент"].join("\n"));
+  assert.equal(schoolInboxStaffText({}), ["Сообщение клиента", "Имя: Клиент"].join("\n"));
 });

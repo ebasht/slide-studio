@@ -7,7 +7,7 @@ import { ensureDb } from "@/lib/db";
 import { createAdminBooking, createSiteBooking } from "@/lib/booking/bookings";
 import { createSession } from "@/lib/booking/sessions";
 import { setStaffInboxDelivery } from "@/lib/notify/school-inbox";
-import { saveSchoolInboxLink } from "@/lib/notify/school-inbox-store";
+import { loadSchoolInboxLink, saveSchoolInboxLink } from "@/lib/notify/school-inbox-store";
 
 const TEST_DATE_PREFIX = "2099-11-";
 const TEST_PHONE_PREFIX = "task10-hook-";
@@ -148,6 +148,7 @@ function callbackRequest(options: {
   chatId?: string | number;
   data: string;
   text?: string;
+  messageId?: number;
 }) {
   const headers = new Headers({ "Content-Type": "application/json" });
   if (options.secret) {
@@ -162,7 +163,7 @@ function callbackRequest(options: {
         data: options.data,
         from: { id: 555 },
         message: {
-          message_id: 42,
+          message_id: options.messageId ?? 42,
           text: options.text ?? "Новая заявка #1\nИмя: Иван Иванов",
           chat: { id: options.chatId ?? CHAT_ID },
         },
@@ -661,6 +662,73 @@ test("staff webhook still accepts a reject reason when inbox is on", async () =>
   assert.equal(response.status, 200);
   assert.equal(await bookingStatus(created.bookingId), "rejected");
   assert.equal(await bookingRejectReason(created.bookingId), "Нет мест");
+});
+
+test("staff webhook Reply button opens a force reply for the mapped client", async () => {
+  await enableInboxForWebhook();
+  telegramCalls.length = 0;
+  const response = await POST(
+    callbackRequest({
+      secret: SECRET,
+      data: "inbox_reply",
+      messageId: 501,
+      text: "Сообщение клиента\nИмя: Анна",
+    }),
+  );
+  assert.equal(response.status, 200);
+  const asked = lastTelegramCall("sendMessage");
+  assert.equal(asked?.body.text, "Напишите ответ клиенту");
+  assert.equal(asked?.body.reply_to_message_id, 501);
+  assert.deepEqual(asked?.body.reply_markup, { force_reply: true });
+  assert.equal((await loadSchoolInboxLink(77))?.clientId, "9001");
+});
+
+test("staff webhook Reply after the Reply button sends text to the mapped client", async () => {
+  await enableInboxForWebhook();
+  telegramCalls.length = 0;
+  await POST(
+    callbackRequest({
+      secret: SECRET,
+      data: "inbox_reply",
+      messageId: 501,
+    }),
+  );
+  const sent: { clientId: string; text: string }[] = [];
+  setStaffInboxDelivery({
+    async sendText(client, text) {
+      sent.push({ clientId: client.id, text });
+    },
+    async sendAttachment() {},
+    async downloadStaffFile() {
+      throw new Error("no file");
+    },
+    async notifyStaff() {},
+  });
+  const response = await POST(
+    messageRequest({
+      secret: SECRET,
+      text: "Завтра в 10",
+      replyToMessageId: 77,
+    }),
+  );
+  assert.equal(response.status, 200);
+  assert.deepEqual(sent, [{ clientId: "9001", text: "Завтра в 10" }]);
+});
+
+test("staff webhook Reply button on an unknown message does not open a client reply", async () => {
+  await enableInboxForWebhook();
+  telegramCalls.length = 0;
+  const response = await POST(
+    callbackRequest({
+      secret: SECRET,
+      data: "inbox_reply",
+      messageId: 999001,
+    }),
+  );
+  assert.equal(response.status, 200);
+  assert.equal(lastTelegramCall("sendMessage"), undefined);
+  const answered = lastTelegramCall("answerCallbackQuery");
+  assert.equal(answered?.body.text, "На это сообщение уже нельзя ответить");
 });
 
 test("staff webhook does not send Reply to the client when inbox is off", async () => {

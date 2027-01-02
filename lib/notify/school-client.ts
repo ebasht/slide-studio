@@ -193,18 +193,28 @@ async function toIncomingMessage(
 
 async function staffRelay() {
   return {
-    async sendText(chatId: string, text: string) {
-      const result = await sendStaffChatMessage({ chatId, text });
+    async sendText(chatId: string, text: string, options?: { replyButton?: boolean }) {
+      const result = await sendStaffChatMessage({
+        chatId,
+        text,
+        replyButton: options?.replyButton,
+      });
       if (!result?.message_id) throw new Error("Staff Telegram did not return message_id");
       return { messageId: result.message_id };
     },
-    async sendAttachment(chatId: string, attachment: SchoolInboxAttachment) {
+    async sendAttachment(
+      chatId: string,
+      attachment: SchoolInboxAttachment,
+      _caption?: string,
+      options?: { replyButton?: boolean },
+    ) {
       const result = await sendStaffChatAttachment({
         chatId,
         kind: attachment.kind,
         bytes: attachment.bytes,
         filename: attachment.filename,
         mimeType: attachment.mimeType,
+        replyButton: options?.replyButton,
       });
       if (!result?.message_id) throw new Error("Staff Telegram did not return message_id");
       return { messageId: result.message_id };

@@ -33,23 +33,29 @@ let nextStaffMessageId = 1000;
 
 function fakeRelay() {
   const texts: string[] = [];
-  const files: { kind: string; filename: string }[] = [];
+  const textReplyButtons: boolean[] = [];
+  const files: { kind: string; filename: string; replyButton: boolean }[] = [];
   const messageIds: number[] = [];
   const relay: SchoolInboxRelay = {
-    async sendText(_chatId, text) {
+    async sendText(_chatId, text, options) {
       texts.push(text);
+      textReplyButtons.push(Boolean(options?.replyButton));
       nextStaffMessageId += 1;
       messageIds.push(nextStaffMessageId);
       return { messageId: nextStaffMessageId };
     },
-    async sendAttachment(_chatId, attachment) {
-      files.push({ kind: attachment.kind, filename: attachment.filename });
+    async sendAttachment(_chatId, attachment, _caption, options) {
+      files.push({
+        kind: attachment.kind,
+        filename: attachment.filename,
+        replyButton: Boolean(options?.replyButton),
+      });
       nextStaffMessageId += 1;
       messageIds.push(nextStaffMessageId);
       return { messageId: nextStaffMessageId };
     },
   };
-  return { relay, texts, files, messageIds };
+  return { relay, texts, textReplyButtons, files, messageIds };
 }
 
 before(async () => {
@@ -81,7 +87,10 @@ after(async () => {
 test("incoming text is published to the staff chat and stored for Reply", async () => {
   const fake = fakeRelay();
   await relaySchoolInboxMessage(incoming({ id: 201 }), fake.relay);
-  assert.deepEqual(fake.texts, ["Анна · @anna\nКогда занятие?"]);
+  assert.deepEqual(fake.texts, [
+    ["Сообщение клиента", "Имя: Анна", "Ник: @anna", "", "Когда занятие?"].join("\n"),
+  ]);
+  assert.deepEqual(fake.textReplyButtons, [true]);
   assert.equal(fake.files.length, 0);
   const link = await loadSchoolInboxLink(fake.messageIds[0]!);
   assert.equal(link?.clientId, "9001");
@@ -103,8 +112,9 @@ test("incoming attachment is published after the author line", async () => {
     }),
     fake.relay,
   );
-  assert.deepEqual(fake.texts, ["Анна · @anna"]);
-  assert.deepEqual(fake.files, [{ kind: "photo", filename: "photo.jpg" }]);
+  assert.deepEqual(fake.texts, [["Сообщение клиента", "Имя: Анна", "Ник: @anna"].join("\n")]);
+  assert.deepEqual(fake.textReplyButtons, [true]);
+  assert.deepEqual(fake.files, [{ kind: "photo", filename: "photo.jpg", replyButton: true }]);
   assert.equal((await loadSchoolInboxLink(fake.messageIds[0]!))?.clientId, "9001");
   assert.equal((await loadSchoolInboxLink(fake.messageIds[1]!))?.clientId, "9001");
 });

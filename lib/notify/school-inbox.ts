@@ -1,5 +1,5 @@
 import { readSchoolInboxConfig } from "@/lib/notify/school-inbox-config";
-import { schoolInboxAuthorLine, schoolInboxStaffText } from "@/lib/notify/school-inbox-format";
+import { schoolInboxStaffText } from "@/lib/notify/school-inbox-format";
 import {
   loadSchoolInboxLink,
   saveSchoolInboxLink,
@@ -40,11 +40,16 @@ export type IncomingSchoolMessage = {
 };
 
 export type SchoolInboxRelay = {
-  sendText(chatId: string, text: string): Promise<{ messageId: number }>;
+  sendText(
+    chatId: string,
+    text: string,
+    options?: { replyButton?: boolean },
+  ): Promise<{ messageId: number }>;
   sendAttachment(
     chatId: string,
     attachment: SchoolInboxAttachment,
     caption?: string,
+    options?: { replyButton?: boolean },
   ): Promise<{ messageId: number }>;
 };
 
@@ -100,12 +105,14 @@ export async function relaySchoolInboxMessage(
   if (!message.isPrivate || message.out) return;
   if (await schoolInboxMessagePublished(message.id)) return;
 
-  const text = schoolInboxStaffText(schoolInboxAuthorLine(message.sender), message.text);
+  const text = schoolInboxStaffText(message.sender, message.text);
   try {
-    const posted = await relay.sendText(config.chatId, text);
+    const posted = await relay.sendText(config.chatId, text, { replyButton: true });
     await rememberStaffMessage(posted.messageId, message, message.id);
     if (message.attachment) {
-      const file = await relay.sendAttachment(config.chatId, message.attachment);
+      const file = await relay.sendAttachment(config.chatId, message.attachment, undefined, {
+        replyButton: true,
+      });
       await rememberStaffMessage(file.messageId, message, null);
     }
   } catch (error) {

@@ -119,16 +119,28 @@ export async function answerStaffCallback(callbackQueryId: string, text?: string
   });
 }
 
+export function staffInboxReplyKeyboard() {
+  return {
+    inline_keyboard: [[{ text: "Ответить", callback_data: "inbox_reply" }]],
+  };
+}
+
+export function staffInboxReplyPrompt() {
+  return "Напишите ответ клиенту";
+}
+
 export async function sendStaffChatMessage(input: {
   chatId: string | number;
   text: string;
   forceReply?: boolean;
+  replyButton?: boolean;
   replyToMessageId?: number;
 }) {
   return telegramBotRequest("sendMessage", {
     chat_id: input.chatId,
     text: input.text,
     ...(input.forceReply ? { reply_markup: { force_reply: true } } : {}),
+    ...(input.replyButton ? { reply_markup: staffInboxReplyKeyboard() } : {}),
     ...(input.replyToMessageId ? { reply_to_message_id: input.replyToMessageId } : {}),
   });
 }
@@ -151,6 +163,7 @@ export async function sendStaffChatAttachment(input: {
   filename: string;
   mimeType?: string;
   caption?: string;
+  replyButton?: boolean;
 }) {
   const token = staffBotToken();
   const spec = STAFF_ATTACHMENT_METHOD[input.kind];
@@ -158,6 +171,9 @@ export async function sendStaffChatAttachment(input: {
   form.set("chat_id", String(input.chatId));
   if (input.caption && input.kind !== "sticker" && input.kind !== "video_note") {
     form.set("caption", input.caption);
+  }
+  if (input.replyButton) {
+    form.set("reply_markup", JSON.stringify(staffInboxReplyKeyboard()));
   }
   form.set(
     spec.field,

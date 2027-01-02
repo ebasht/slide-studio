@@ -13,8 +13,11 @@ import {
   editStaffBookingMessage,
   sendStaffChatMessage,
   staffCancelReasonPrompt,
+  staffInboxReplyPrompt,
   staffRejectReasonPrompt,
 } from "@/lib/notify/telegram-staff";
+import { readSchoolInboxConfig } from "@/lib/notify/school-inbox-config";
+import { loadSchoolInboxLink, saveSchoolInboxLink } from "@/lib/notify/school-inbox-store";
 import {
   deliverStaffInboxReply,
   staffInboxDelivery,
@@ -168,6 +171,39 @@ function staffInboxAttachment(message: StaffMessage): StaffInboxReply["attachmen
   return null;
 }
 
+async function openStaffInboxReply(callback: CallbackQuery, expectedChatId: string) {
+  const config = readSchoolInboxConfig();
+  if (!config.enabled) return "Переписка сейчас выключена";
+  const chatId = callback.message?.chat?.id;
+  const staffMessageId = callback.message?.message_id;
+  if (!chatMatches(chatId, expectedChatId) || chatId == null || staffMessageId == null) {
+    return "На это сообщение уже нельзя ответить";
+  }
+
+  const link = await loadSchoolInboxLink(staffMessageId);
+  if (!link) return "На это сообщение уже нельзя ответить";
+
+  try {
+    const posted = await sendStaffChatMessage({
+      chatId,
+      text: staffInboxReplyPrompt(),
+      forceReply: true,
+      replyToMessageId: staffMessageId,
+    });
+    if (posted?.message_id) {
+      await saveSchoolInboxLink({
+        staffMessageId: posted.message_id,
+        clientId: link.clientId,
+        clientAccessHash: link.clientAccessHash,
+        schoolMessageId: null,
+      });
+    }
+  } catch {
+    return "Не удалось открыть ответ клиенту";
+  }
+  return "Напишите ответ";
+}
+
 async function handleStaffInboxReply(message: StaffMessage, expectedChatId: string) {
   if (message.chat?.id == null || message.message_id == null) return false;
   if (!chatMatches(message.chat.id, expectedChatId)) return false;
@@ -279,6 +315,12 @@ export async function POST(request: Request) {
   }
 
   const data = String(callback.data ?? "");
+  if (data === "inbox_reply") {
+    const answer = await openStaffInboxReply(callback, expectedChatId);
+    await answerQuietly(callback.id, answer);
+    return Response.json({ ok: true });
+  }
+
   const match = /^(approve|reject|cancel):(\d+)$/.exec(data);
   let answer = "Неизвестная команда";
 
