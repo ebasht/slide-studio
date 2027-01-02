@@ -15,6 +15,13 @@ import {
   staffCancelReasonPrompt,
   staffRejectReasonPrompt,
 } from "@/lib/notify/telegram-staff";
+import {
+  deliverStaffInboxReply,
+  staffInboxDelivery,
+  type SchoolInboxAttachmentKind,
+  type StaffInboxReply,
+} from "@/lib/notify/school-inbox";
+import { createDefaultStaffInboxDelivery } from "@/lib/notify/school-client";
 
 type CallbackQuery = {
   id?: string;
@@ -27,10 +34,23 @@ type CallbackQuery = {
   };
 };
 
+type StaffMedia = { file_id?: string; file_name?: string; mime_type?: string };
+
 type StaffMessage = {
+  message_id?: number;
   text?: string;
+  caption?: string;
   chat?: { id?: string | number };
   from?: { id?: string | number };
+  reply_to_message?: { message_id?: number };
+  photo?: StaffMedia[];
+  document?: StaffMedia;
+  voice?: StaffMedia;
+  video?: StaffMedia;
+  video_note?: StaffMedia;
+  audio?: StaffMedia;
+  sticker?: StaffMedia;
+  animation?: StaffMedia;
 };
 
 type StaffDecision = "approved" | "rejected" | "cancelled";
@@ -123,6 +143,48 @@ async function askStaffReason(input: {
   });
 }
 
+function staffInboxAttachment(message: StaffMessage): StaffInboxReply["attachment"] {
+  const photo = message.photo?.at(-1);
+  const candidates: [SchoolInboxAttachmentKind, StaffMedia | undefined][] = [
+    ["photo", photo],
+    ["document", message.document],
+    ["voice", message.voice],
+    ["video", message.video],
+    ["video_note", message.video_note],
+    ["audio", message.audio],
+    ["sticker", message.sticker],
+    ["animation", message.animation],
+  ];
+  for (const [kind, media] of candidates) {
+    if (media?.file_id) {
+      return {
+        kind,
+        fileId: media.file_id,
+        filename: media.file_name,
+        mimeType: media.mime_type,
+      };
+    }
+  }
+  return null;
+}
+
+async function handleStaffInboxReply(message: StaffMessage, expectedChatId: string) {
+  if (message.chat?.id == null || message.message_id == null) return false;
+  if (!chatMatches(message.chat.id, expectedChatId)) return false;
+  const delivery = staffInboxDelivery() ?? createDefaultStaffInboxDelivery();
+  return deliverStaffInboxReply(
+    {
+      chatId: String(message.chat.id),
+      messageId: message.message_id,
+      replyToMessageId: message.reply_to_message?.message_id ?? null,
+      text: message.text,
+      caption: message.caption,
+      attachment: staffInboxAttachment(message),
+    },
+    delivery,
+  );
+}
+
 async function handleStaffReasonMessage(message: StaffMessage, expectedChatId: string) {
   const chatId = message.chat?.id;
   if (!chatMatches(chatId, expectedChatId)) {
@@ -197,6 +259,12 @@ export async function POST(request: Request) {
   }
 
   if (update.message && !update.callback_query) {
+    if (!chatMatches(update.message.chat?.id, expectedChatId)) {
+      return new Response("Forbidden", { status: 403 });
+    }
+    if (await handleStaffInboxReply(update.message, expectedChatId)) {
+      return Response.json({ ok: true });
+    }
     return handleStaffReasonMessage(update.message, expectedChatId);
   }
 

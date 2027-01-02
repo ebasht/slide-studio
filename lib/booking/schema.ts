@@ -103,4 +103,12 @@ CREATE INDEX IF NOT EXISTS booking_rate_events_ip_kind_created_idx
 
 CREATE INDEX IF NOT EXISTS booking_rate_events_client_kind_created_idx
   ON booking_rate_events (client_id, kind, created_at);
+
+CREATE TABLE IF NOT EXISTS school_inbox_messages (
+  staff_message_id INTEGER PRIMARY KEY,
+  client_id TEXT NOT NULL,
+  client_access_hash TEXT,
+  school_message_id INTEGER UNIQUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
 `;

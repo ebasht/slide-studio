@@ -30,7 +30,7 @@ async function telegramBotRequest(method: string, body: Record<string, unknown>)
   const payload = (await response.json()) as {
     ok?: boolean;
     description?: string;
-    result?: { message_id?: number };
+    result?: { message_id?: number; file_path?: string };
   };
   if (!payload.ok) {
     throw new Error(payload.description || `Telegram ${method} failed`);
@@ -123,12 +123,87 @@ export async function sendStaffChatMessage(input: {
   chatId: string | number;
   text: string;
   forceReply?: boolean;
+  replyToMessageId?: number;
 }) {
   return telegramBotRequest("sendMessage", {
     chat_id: input.chatId,
     text: input.text,
     ...(input.forceReply ? { reply_markup: { force_reply: true } } : {}),
+    ...(input.replyToMessageId ? { reply_to_message_id: input.replyToMessageId } : {}),
   });
+}
+
+const STAFF_ATTACHMENT_METHOD = {
+  photo: { method: "sendPhoto", field: "photo" },
+  document: { method: "sendDocument", field: "document" },
+  voice: { method: "sendVoice", field: "voice" },
+  video: { method: "sendVideo", field: "video" },
+  video_note: { method: "sendVideoNote", field: "video_note" },
+  audio: { method: "sendAudio", field: "audio" },
+  sticker: { method: "sendSticker", field: "sticker" },
+  animation: { method: "sendAnimation", field: "animation" },
+} as const;
+
+export async function sendStaffChatAttachment(input: {
+  chatId: string | number;
+  kind: keyof typeof STAFF_ATTACHMENT_METHOD;
+  bytes: Buffer;
+  filename: string;
+  mimeType?: string;
+  caption?: string;
+}) {
+  const token = staffBotToken();
+  const spec = STAFF_ATTACHMENT_METHOD[input.kind];
+  const form = new FormData();
+  form.set("chat_id", String(input.chatId));
+  if (input.caption && input.kind !== "sticker" && input.kind !== "video_note") {
+    form.set("caption", input.caption);
+  }
+  form.set(
+    spec.field,
+    new Blob([new Uint8Array(input.bytes)], { type: input.mimeType || "application/octet-stream" }),
+    input.filename,
+  );
+  const timeout = Math.max(notifyTimeoutMs(), 30_000);
+  const response = await withNotifyTimeout(
+    fetch(`https://api.telegram.org/bot${token}/${spec.method}`, {
+      method: "POST",
+      body: form,
+      signal: AbortSignal.timeout(timeout),
+    }),
+    `Telegram ${spec.method}`,
+  );
+  const payload = (await response.json()) as {
+    ok?: boolean;
+    description?: string;
+    result?: { message_id?: number };
+  };
+  if (!payload.ok) {
+    throw new Error(payload.description || `Telegram ${spec.method} failed`);
+  }
+  return payload.result;
+}
+
+export async function downloadStaffFile(fileId: string) {
+  const token = staffBotToken();
+  const timeout = Math.max(notifyTimeoutMs(), 30_000);
+  const meta = await telegramBotRequest("getFile", { file_id: fileId });
+  const filePath = (meta as { file_path?: string } | undefined)?.file_path;
+  if (!filePath) {
+    throw new Error("Telegram getFile failed");
+  }
+  const response = await withNotifyTimeout(
+    fetch(`https://api.telegram.org/file/bot${token}/${filePath}`, {
+      signal: AbortSignal.timeout(timeout),
+    }),
+    "Telegram file download",
+  );
+  if (!response.ok) {
+    throw new Error("Telegram file download failed");
+  }
+  const bytes = Buffer.from(await response.arrayBuffer());
+  const filename = filePath.split("/").pop() || "file";
+  return { bytes, filename, mimeType: response.headers.get("content-type") ?? undefined };
 }
 
 export function staffRejectReasonPrompt(bookingId: number) {

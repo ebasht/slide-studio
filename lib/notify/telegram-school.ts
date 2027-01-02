@@ -1,7 +1,6 @@
-import { Api, TelegramClient, sessions } from "telegram";
-import { notifyTimeoutMs, withNotifyTimeout } from "@/lib/notify/timeout";
-
-const { StringSession } = sessions;
+import { Api } from "telegram";
+import { withSchoolTelegramClient } from "@/lib/notify/school-client";
+import { withNotifyTimeout } from "@/lib/notify/timeout";
 
 export const STUDENT_TELEGRAM_NOT_FOUND = "Student Telegram not found";
 
@@ -98,19 +97,7 @@ export async function sendSchoolTelegram(input: {
     throw new Error("School Telegram is not configured");
   }
 
-  const timeoutMs = notifyTimeoutMs();
-  const client = new TelegramClient(new StringSession(session), apiId, apiHash, {
-    connectionRetries: 1,
-    timeout: Math.max(1, Math.ceil(timeoutMs / 1000)),
-  });
-  try {
-    await withNotifyTimeout(client.connect(), "School Telegram connect");
+  await withSchoolTelegramClient(async (client) => {
     await withNotifyTimeout(deliverSchoolTelegram(client, input), "School Telegram send");
-  } finally {
-    try {
-      await withNotifyTimeout(client.destroy(), "School Telegram disconnect");
-    } catch {
-      // Disconnect must not hide the original send error or hang the caller.
-    }
-  }
+  });
 }

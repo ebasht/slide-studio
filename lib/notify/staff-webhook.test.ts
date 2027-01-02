@@ -6,6 +6,8 @@ import { POST } from "../../app/api/telegram/staff/route.ts";
 import { ensureDb } from "@/lib/db";
 import { createAdminBooking, createSiteBooking } from "@/lib/booking/bookings";
 import { createSession } from "@/lib/booking/sessions";
+import { setStaffInboxDelivery } from "@/lib/notify/school-inbox";
+import { saveSchoolInboxLink } from "@/lib/notify/school-inbox-store";
 
 const TEST_DATE_PREFIX = "2099-11-";
 const TEST_PHONE_PREFIX = "task10-hook-";
@@ -172,8 +174,11 @@ function callbackRequest(options: {
 function messageRequest(options: {
   secret?: string | null;
   chatId?: string | number;
-  text: string;
+  text?: string;
   userId?: number;
+  replyToMessageId?: number;
+  photoFileId?: string;
+  caption?: string;
 }) {
   const headers = new Headers({ "Content-Type": "application/json" });
   if (options.secret) {
@@ -186,8 +191,15 @@ function messageRequest(options: {
       message: {
         message_id: 78,
         text: options.text,
+        caption: options.caption,
         chat: { id: options.chatId ?? CHAT_ID },
         from: { id: options.userId ?? 555 },
+        ...(options.replyToMessageId
+          ? { reply_to_message: { message_id: options.replyToMessageId } }
+          : {}),
+        ...(options.photoFileId
+          ? { photo: [{ file_id: options.photoFileId, width: 100, height: 100 }] }
+          : {}),
       },
     }),
   });
@@ -244,6 +256,10 @@ before(async () => {
     "TELEGRAM_STAFF_WEBHOOK_SECRET",
     "TELEGRAM_STAFF_CHAT_ID",
     "TELEGRAM_STAFF_BOT_TOKEN",
+    "TELEGRAM_SCHOOL_INBOX",
+    "TELEGRAM_SCHOOL_API_ID",
+    "TELEGRAM_SCHOOL_API_HASH",
+    "TELEGRAM_SCHOOL_SESSION",
   ]) {
     previousEnv[key] = process.env[key];
   }
@@ -264,9 +280,12 @@ before(async () => {
     return originalFetch(input, init);
   }) as typeof fetch;
   await cleanupTestRows();
+  const db = await ensureDb();
+  await db.query("DELETE FROM school_inbox_messages WHERE client_id = '9001'");
 });
 
 after(async () => {
+  setStaffInboxDelivery(undefined);
   globalThis.fetch = originalFetch;
   for (const [key, value] of Object.entries(previousEnv)) {
     if (value === undefined) delete process.env[key];
@@ -274,6 +293,8 @@ after(async () => {
   }
   try {
     await cleanupTestRows();
+    const db = await ensureDb();
+    await db.query("DELETE FROM school_inbox_messages WHERE client_id = '9001'");
   } finally {
     const db = await ensureDb();
     await db.end();
@@ -528,4 +549,142 @@ test("staff webhook does not notify again when approve is a no-op", async () => 
   assert.equal(await approvedLogCount(created.bookingId), before);
   const edited = lastTelegramCall("editMessageText");
   assert.match(String(edited?.body.text ?? ""), new RegExp(`Заявка #${created.bookingId} одобрена`));
+});
+
+async function enableInboxForWebhook() {
+  process.env.TELEGRAM_SCHOOL_INBOX = "true";
+  process.env.TELEGRAM_SCHOOL_API_ID = "12345";
+  process.env.TELEGRAM_SCHOOL_API_HASH = "hash";
+  process.env.TELEGRAM_SCHOOL_SESSION = "session";
+  await saveSchoolInboxLink({
+    staffMessageId: 501,
+    clientId: "9001",
+    clientAccessHash: "hash-9001",
+    schoolMessageId: 301,
+  });
+}
+
+test("staff webhook Reply sends text to the mapped client", async () => {
+  await enableInboxForWebhook();
+  const sent: { clientId: string; text: string }[] = [];
+  setStaffInboxDelivery({
+    async sendText(client, text) {
+      sent.push({ clientId: client.id, text });
+    },
+    async sendAttachment() {},
+    async downloadStaffFile() {
+      throw new Error("no file");
+    },
+    async notifyStaff() {},
+  });
+
+  const response = await POST(
+    messageRequest({
+      secret: SECRET,
+      text: "Завтра в 10",
+      replyToMessageId: 501,
+    }),
+  );
+  assert.equal(response.status, 200);
+  assert.deepEqual(sent, [{ clientId: "9001", text: "Завтра в 10" }]);
+});
+
+test("staff webhook Reply sends a photo to the mapped client", async () => {
+  await enableInboxForWebhook();
+  const sent: { kind: string; caption?: string }[] = [];
+  setStaffInboxDelivery({
+    async sendText() {},
+    async sendAttachment(_client, attachment, caption) {
+      sent.push({ kind: attachment.kind, caption });
+    },
+    async downloadStaffFile() {
+      return { bytes: Buffer.from("img"), filename: "map.jpg", mimeType: "image/jpeg" };
+    },
+    async notifyStaff() {},
+  });
+
+  const response = await POST(
+    messageRequest({
+      secret: SECRET,
+      caption: "Схема",
+      replyToMessageId: 501,
+      photoFileId: "photo-1",
+    }),
+  );
+  assert.equal(response.status, 200);
+  assert.deepEqual(sent, [{ kind: "photo", caption: "Схема" }]);
+});
+
+test("staff webhook ignores a message without Reply when inbox is on", async () => {
+  await enableInboxForWebhook();
+  const sent: string[] = [];
+  setStaffInboxDelivery({
+    async sendText(_client, text) {
+      sent.push(text);
+    },
+    async sendAttachment() {},
+    async downloadStaffFile() {
+      throw new Error("no file");
+    },
+    async notifyStaff() {},
+  });
+
+  const response = await POST(messageRequest({ secret: SECRET, text: "просто текст" }));
+  assert.equal(response.status, 200);
+  assert.deepEqual(sent, []);
+});
+
+test("staff webhook still accepts a reject reason when inbox is on", async () => {
+  process.env.TELEGRAM_SCHOOL_INBOX = "true";
+  process.env.TELEGRAM_SCHOOL_API_ID = "12345";
+  process.env.TELEGRAM_SCHOOL_API_HASH = "hash";
+  process.env.TELEGRAM_SCHOOL_SESSION = "session";
+  telegramCalls.length = 0;
+  const sessionId = await createTestSession(`${TEST_DATE_PREFIX}10`);
+  const created = await createSiteBooking(ownCarInput(sessionId));
+  assert.equal("bookingId" in created, true);
+  if (!("bookingId" in created)) return;
+
+  await POST(
+    callbackRequest({
+      secret: SECRET,
+      data: `reject:${created.bookingId}`,
+      text: `Новая заявка #${created.bookingId}\nИмя: Иван Иванов`,
+    }),
+  );
+  const response = await POST(
+    messageRequest({
+      secret: SECRET,
+      text: "Нет мест",
+    }),
+  );
+  assert.equal(response.status, 200);
+  assert.equal(await bookingStatus(created.bookingId), "rejected");
+  assert.equal(await bookingRejectReason(created.bookingId), "Нет мест");
+});
+
+test("staff webhook does not send Reply to the client when inbox is off", async () => {
+  await enableInboxForWebhook();
+  process.env.TELEGRAM_SCHOOL_INBOX = "false";
+  const sent: string[] = [];
+  setStaffInboxDelivery({
+    async sendText(_client, text) {
+      sent.push(text);
+    },
+    async sendAttachment() {},
+    async downloadStaffFile() {
+      throw new Error("no file");
+    },
+    async notifyStaff() {},
+  });
+
+  const response = await POST(
+    messageRequest({
+      secret: SECRET,
+      text: "ответ",
+      replyToMessageId: 501,
+    }),
+  );
+  assert.equal(response.status, 200);
+  assert.deepEqual(sent, []);
 });
